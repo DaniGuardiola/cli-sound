@@ -1,12 +1,19 @@
 import { execFile as execFileCallback } from "node:child_process";
+import { access } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 
 import {
+  isUrl,
   parseCommandLine,
   replacePlaceholders,
   stringifyCommandLine,
 } from "./command-line.ts";
-import { DEFAULT_COMMANDS, DEFAULT_TRANSFORMERS } from "./commands.ts";
+import {
+  BUILT_IN_COMMANDS,
+  BUILT_IN_TRANSFORMERS,
+  type Support,
+} from "./commands.ts";
 import { findExecutable } from "./find-executable.ts";
 import type {
   ArgumentValues,
@@ -18,92 +25,144 @@ import type {
 
 const execFile = promisify(execFileCallback);
 
-const COMMAND = /^(?<name>\S+)( (?<arguments>.+))?$/;
+type InstalledCommand = {
+  name: string;
+  arguments: string[];
+  executable: string;
+  /** Only known for the built-in commands. */
+  support: Support | undefined;
+};
 
-type Command = { name: string; arguments: string };
-
-function splitCommand(command: string): Command {
-  const { name, arguments: args = "%filepath%" } =
-    command.match(COMMAND)?.groups ?? {};
+function findCommand(command: string): InstalledCommand | undefined {
+  const [name, ...args] = parseCommandLine(command);
   if (!name) throw new Error(`Invalid command: ${command}`);
-  return { name, arguments: args };
+  const executable = findExecutable(name);
+  if (!executable) return undefined;
+  return {
+    name,
+    arguments: args.length ? args : ["%filepath%"],
+    executable,
+    support: BUILT_IN_COMMANDS.get(command),
+  };
+}
+
+function canPlay({ support }: InstalledCommand, filepath: string): boolean {
+  if (!support) return true;
+  const url = isUrl(filepath);
+  const extension = path
+    .extname(url ? filepath.replace(/[?#].*$/s, "") : filepath)
+    .toLowerCase();
+  return (
+    (support.urls || !url) &&
+    // Without an extension, there is no way to know.
+    (!support.formats || !extension || support.formats.includes(extension))
+  );
 }
 
 /**
- * Plays sounds with the first audio player that is installed.
+ * Plays sounds with the audio players that are installed.
  *
  * @example
  *   import { Player } from "cli-sound";
  *
  *   const player = new Player();
- *   await player.play("path/to/sound.mp3");
+ *   await player.play("done.wav");
  */
 export class Player {
-  #command: Command;
-  #executable: string;
+  #commands: InstalledCommand[];
   #options: SharedOptions;
 
-  /** Throws if none of the audio players is installed. */
+  /** Throws if no audio player is installed. */
   constructor({ commands, extendCommands, ...options }: PlayerOptions = {}) {
     if (commands && extendCommands)
       throw new Error(
         "Only one of 'commands' and 'extendCommands' can be specified",
       );
 
-    const candidates =
-      commands ?? extendCommands?.([...DEFAULT_COMMANDS]) ?? DEFAULT_COMMANDS;
-    const found = findCommand(candidates.map(splitCommand));
-    if (!found) throw new Error("Couldn't find a suitable audio player");
-
-    this.#command = found.command;
-    this.#executable = found.executable;
+    const builtIn = [...BUILT_IN_COMMANDS.keys()];
     this.#options = options;
+    this.#commands = (commands ?? extendCommands?.(builtIn) ?? builtIn)
+      .map(findCommand)
+      .filter((command) => command !== undefined);
+    if (!this.#commands.length)
+      throw new Error("Couldn't find a suitable audio player");
 
-    // Fail early if the command is not supported.
-    replacePlaceholders(this.#parseCommand(), { filepath: "a", volume: 1 });
+    // Fail early if a command is not supported.
+    for (const command of this.#commands)
+      replacePlaceholders(this.#createTemplate(command), {
+        filepath: "a",
+        volume: 1,
+      });
   }
 
-  #transformValues(filepath: string, options: SharedOptions): ArgumentValues {
-    const values = {
-      filepath,
-      volume: options.volume ?? this.#options.volume ?? 1,
-    };
-
-    for (const target of ["all", this.#command.name])
-      for (const transformers of [
-        DEFAULT_TRANSFORMERS,
-        this.#options.argumentValueTransformers,
-        options.argumentValueTransformers,
-      ]) {
-        const { filepath, volume } = transformers?.[target] ?? {};
-        if (filepath) values.filepath = filepath(values.filepath);
-        if (volume) values.volume = volume(values.volume);
-      }
-
-    return values;
-  }
-
-  #parseCommand(options: SharedOptions = {}): string[] {
-    const { name, arguments: args } = this.#command;
-    return parseCommandLine(
-      [name, this.#options.arguments?.[name], options.arguments?.[name], args]
-        .filter(Boolean)
-        .join(" "),
+  #createTemplate(
+    command: InstalledCommand,
+    options: SharedOptions = {},
+  ): string[] {
+    const extra = [this.#options, options].flatMap((source) =>
+      parseCommandLine(source.arguments?.[command.name] ?? ""),
     );
+    return [command.name, ...extra, ...command.arguments];
   }
 
-  /** Returns the name of the audio player, followed by its arguments. */
-  #createArguments(filePath: string, options: SharedOptions): string[] {
+  #transformValues(
+    values: ArgumentValues,
+    target: string,
+    options: SharedOptions,
+  ): ArgumentValues {
+    let { filepath, volume } = values;
+    for (const source of [
+      BUILT_IN_TRANSFORMERS,
+      this.#options.argumentValueTransformers,
+      options.argumentValueTransformers,
+    ]) {
+      const transformers = source?.[target];
+      if (transformers?.filepath) filepath = transformers.filepath(filepath);
+      if (transformers?.volume) volume = transformers.volume(volume);
+    }
+
+    if (typeof filepath !== "string")
+      throw new TypeError(
+        `The file path must be a string, received ${typeof filepath}`,
+      );
+    if (!filepath) throw new Error("No file path specified");
+    if (!Number.isFinite(volume) || volume < 0)
+      throw new TypeError(
+        `The volume must be a number, 0 or higher, received ${volume}`,
+      );
+    return { filepath, volume };
+  }
+
+  /** Chooses the command for a file, and fills in its arguments. */
+  #prepare(filePath: string, options: SharedOptions) {
     if (typeof filePath !== "string")
       throw new TypeError(
         `The file path must be a string, received ${typeof filePath}`,
       );
 
-    const values = this.#transformValues(filePath, options);
-    if (typeof values.filepath !== "string")
-      throw new TypeError("The transformed file path must be a string");
+    const volume = options.volume ?? this.#options.volume ?? 1;
+    const values = this.#transformValues(
+      { filepath: filePath, volume },
+      "all",
+      options,
+    );
 
-    return replacePlaceholders(this.#parseCommand(options), values);
+    const command = this.#commands.find((command) =>
+      canPlay(command, values.filepath),
+    );
+    if (!command) {
+      const names = this.#commands.map(({ name }) => name).join(", ");
+      throw new Error(
+        `None of the installed audio players (${names}) can play this: ${values.filepath}`,
+      );
+    }
+
+    const finalValues = this.#transformValues(values, command.name, options);
+    const [, ...args] = replacePlaceholders(
+      this.#createTemplate(command, options),
+      finalValues,
+    );
+    return { command, args, filepath: finalValues.filepath };
   }
 
   /**
@@ -114,35 +173,31 @@ export class Player {
    * PowerShell, which follows different rules.
    */
   createPlayCommand(filePath: string, options: SharedOptions = {}): string {
-    return stringifyCommandLine(this.#createArguments(filePath, options));
+    const { command, args } = this.#prepare(filePath, options);
+    return stringifyCommandLine([command.executable, ...args]);
   }
 
   /**
-   * Plays an audio file or URL.
+   * Plays an audio file, or a URL if there is an audio player that can.
    *
    * The promise resolves with the output of the audio player when the sound
-   * ends, and rejects if the audio player fails.
+   * ends, and rejects if the file doesn't exist or the audio player fails.
    */
   async play(
     filePath: string,
     { signal, ...options }: PlayOptions = {},
   ): Promise<PlayResult> {
-    const [, ...args] = this.#createArguments(filePath, options);
-    return await execFile(this.#executable, args, {
+    const { command, args, filepath } = this.#prepare(filePath, options);
+
+    // Some players, like ffplay, don't fail when the file doesn't exist. Other
+    // commands could play it somewhere else, for example through ssh.
+    if (command.support && !isUrl(filepath)) await access(filepath);
+
+    return await execFile(command.executable, args, {
       // Some players print their progress all the time. With the default limit of
       // 1 MB, they would be stopped in the middle of a long sound.
       maxBuffer: Infinity,
       ...(signal && { signal }),
     });
   }
-}
-
-function findCommand(
-  commands: Command[],
-): { command: Command; executable: string } | undefined {
-  for (const command of commands) {
-    const executable = findExecutable(command.name);
-    if (executable) return { command, executable };
-  }
-  return undefined;
 }

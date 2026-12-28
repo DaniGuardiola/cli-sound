@@ -1,41 +1,52 @@
-import { accessSync, constants, lstatSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import path from "node:path";
 
+const isWindows = process.platform === "win32";
+
 /**
- * Finds the absolute path of a program, the way a shell does. Programs with a
- * folder in their name, like `./player`, are not searched in the `PATH`.
+ * Finds the absolute path of a program in the `PATH`, or in the current folder
+ * if its name includes a folder, like `./player`.
  *
  * On Windows, only `.exe` and `.com` files count, because the others can't be
  * started without a shell.
  */
 export function findExecutable(name: string): string | undefined {
-  const isWindows = process.platform === "win32";
-
-  const fileNames =
+  const files =
     isWindows && !/\.(exe|com)$/i.test(name)
       ? [`${name}.exe`, `${name}.com`]
       : [name];
 
   const hasFolder = name.includes("/") || (isWindows && name.includes("\\"));
-  const folders = hasFolder
-    ? [""]
-    : (process.env["PATH"] ?? "")
-        .split(path.delimiter)
-        .map((folder) => (isWindows ? folder.replaceAll('"', "") : folder))
-        .filter(Boolean);
+  const candidates = hasFolder
+    ? files
+    : pathFolders().flatMap((folder) =>
+        files.map((file) => folder + path.sep + file),
+      );
 
-  return folders
-    .flatMap((folder) =>
-      fileNames.map((fileName) => path.resolve(folder, fileName)),
-    )
-    .find(isExecutable);
+  return (
+    candidates
+      // Not `path.resolve`, which finds another file if there is a ".." after a link.
+      .map((file) =>
+        path.isAbsolute(file) ? file : process.cwd() + path.sep + file,
+      )
+      .find(isExecutable)
+  );
+}
+
+/** Empty entries mean the current folder, which isn't a safe place to search. */
+function pathFolders(): string[] {
+  if (!isWindows)
+    return (process.env["PATH"] ?? "/usr/bin:/bin").split(":").filter(Boolean);
+  // Folders with a semicolon are in quotes.
+  const folders = process.env["PATH"]?.match(/("[^"]*"|[^;"])+/g) ?? [];
+  return folders.map((folder) => folder.replaceAll('"', "")).filter(Boolean);
 }
 
 function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
-    // Not `stat`, because it can fail for programs from the Microsoft Store.
-    return !lstatSync(file).isDirectory();
+    // On Windows, `stat` can fail for programs from the Microsoft Store.
+    return isWindows ? !lstatSync(file).isDirectory() : statSync(file).isFile();
   } catch {
     return false;
   }

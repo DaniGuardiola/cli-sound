@@ -20,12 +20,12 @@ function parse(): { help: boolean; volume: number; file: string } {
     },
   });
   const [file = "", ...rest] = positionals;
-  const volume = Number(values.volume || NaN);
+  const volume = Number(values.volume.trim() || NaN);
 
   if (!values.help) {
     if (!file) throw new Error("No file specified");
     if (rest.length) throw new Error("Only one file can be played at a time");
-    if (!(volume >= 0))
+    if (!Number.isFinite(volume) || volume < 0)
       throw new Error("The volume must be a number, 0 or higher");
   }
   return { help: values.help, volume, file };

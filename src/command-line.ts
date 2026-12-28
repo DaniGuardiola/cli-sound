@@ -188,22 +188,29 @@ function replaceValues(word: string, values: ArgumentValues) {
   );
 }
 
+/** Whether a path is a URL that audio players could download. */
+export function isUrl(filepath: string): boolean {
+  return /^(https?|ftp):\/\//i.test(filepath);
+}
+
 /**
  * Makes sure that a player can only read the path as the name of a file, or as
  * a URL.
  */
 function toLiteralPath(filepath: string, platform: NodeJS.Platform) {
   // SoX downloads URLs through a shell, with the URL in double quotes.
-  if (/^(https?|ftp):\/\//i.test(filepath))
+  if (isUrl(filepath))
     return filepath.replace(/["$`\\\s]|%(?![\da-f]{2})/gi, encodeURIComponent);
 
   // Names that start with a symbol can have a special meaning, like "-x.mp3" (an
-  // option) or "|x.mp3" (a command in SoX). With a leading "./" they are files.
-  const isPlain =
+  // option) or "|x.mp3" (a command in SoX). FFmpeg reads "12:30.mp3" as a URL.
+  // With a leading "./" they are files.
+  const startsPlain =
     /^[\p{L}\p{N}_./~]/u.test(filepath) ||
     (isWindows(platform) && filepath.startsWith("\\"));
-  const isUrlLike = /^(https?|ftp):/i.test(filepath);
-  return isPlain && !isUrlLike ? filepath : `./${filepath}`;
+  const hasDrive = isWindows(platform) && /^[a-z]:/i.test(filepath);
+  const hasProtocol = !hasDrive && /^[^/]*:(?!\/\/)/.test(filepath);
+  return startsPlain && !hasProtocol ? filepath : `./${filepath}`;
 }
 
 /** Whether a word after `sh` is an argument of the script, and not code. */
@@ -211,9 +218,12 @@ function isShellArgument(previousWords: string[], word: string) {
   const code = previousWords.findIndex((word) =>
     /^-(\w*c\w*|-command)$/.test(word),
   );
+  const [script = "-", ...rest] = previousWords.slice(code + 1);
   return (
     word === "%filepath%" &&
-    previousWords.slice(code + 1).some((word) => !/^[-+]/.test(word))
+    // After `-c`, the code has to be the next word. In `-c -o pipefail %filepath%`,
+    // the path would be the code.
+    [script, ...(code === -1 ? rest : [])].some((word) => !/^[-+]/.test(word))
   );
 }
 

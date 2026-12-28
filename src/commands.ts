@@ -1,35 +1,44 @@
 import type { ArgumentValueTransformersMap } from "./types.ts";
 
-/** In order of preference. The README has a table with what each one supports. */
-export const DEFAULT_COMMANDS: string[] = [
-  'ffplay -autoexit -nodisp -af "volume=%volume%" %filepath%',
-  "mpv --no-video --audio-display=no --volume=%volume% %filepath%",
-  "mpg123 -g %volume% %filepath%",
-  "mpg321 -g %volume% %filepath%",
-  "mplayer -vo null -volume %volume% %filepath%",
-  "afplay -v %volume% %filepath%",
-  "play -v %volume% %filepath%", // SoX
-  "omxplayer %filepath%", // `--vol` is in millibels
-  "aplay %filepath%",
-  "cmdmp3 %filepath%",
-  "cvlc --gain=%volume% --play-and-exit %filepath%",
-  `powershell.exe -c "(New-Object Media.SoundPlayer '%filepath%').PlaySync()"`,
-];
+const MP3 = [".mp3", ".mp2", ".mp1", ".mpga"];
+const WAV = [".wav", ".wave"];
+
+/** What a built-in command can play. Without `formats`, any common format. */
+export type Support = { formats?: string[]; urls: boolean };
+
+/** In order of preference. The README has a table with the same information. */
+export const BUILT_IN_COMMANDS: ReadonlyMap<string, Support> = new Map<
+  string,
+  Support
+>([
+  ['ffplay -autoexit -nodisp -af "volume=%volume%" %filepath%', { urls: true }],
+  [
+    "mpv --no-video --audio-display=no --volume=%volume% %filepath%",
+    { urls: true },
+  ],
+  ["mpg123 -f %volume% %filepath%", { formats: MP3, urls: true }],
+  ["mpg321 -g %volume% %filepath%", { formats: MP3, urls: true }],
+  ["mplayer -vo null -softvol -volume %volume% %filepath%", { urls: true }],
+  ["afplay -v %volume% %filepath%", { urls: false }],
+  ["play -v %volume% %filepath%", { urls: true }], // SoX
+  ["omxplayer %filepath%", { urls: true }], // `--vol` is in millibels
+  ["aplay %filepath%", { formats: [...WAV, ".au", ".voc"], urls: false }],
+  ["cmdmp3 %filepath%", { formats: MP3, urls: false }],
+  ["cvlc --gain=%volume% --play-and-exit %filepath%", { urls: true }],
+  [
+    `powershell.exe -c "(New-Object Media.SoundPlayer '%filepath%').PlaySync()"`,
+    { formats: WAV, urls: true },
+  ],
+]);
 
 function percent(volume: number): number {
   return volume * 100;
 }
 
-export const DEFAULT_TRANSFORMERS: ArgumentValueTransformersMap = {
-  all: {
-    filepath(filepath) {
-      if (!filepath) throw new Error("No filepath specified");
-      return filepath;
-    },
-    volume: (volume) => Math.max(0, volume),
-  },
+export const BUILT_IN_TRANSFORMERS: ArgumentValueTransformersMap = {
+  all: { volume: (volume) => Math.max(0, volume) },
   mpv: { volume: (volume) => Math.min(1000, percent(volume)) },
-  mpg123: { volume: percent },
+  mpg123: { volume: (volume) => Math.round(volume * 32768) },
   mpg321: { volume: percent },
   mplayer: { volume: (volume) => Math.min(10000, percent(volume)) },
 };

@@ -1,28 +1,185 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { findExecutable } from "../src/find-executable.ts";
-import { Player } from "../src/index.ts";
+import { Player, type PlayerOptions, type PlayOptions } from "../src/index.ts";
 
+setDefaultTimeout(30_000);
+
+const isWindows = process.platform === "win32";
 const FAKE_PLAYER = path.join(import.meta.dir, "print-arguments.mjs");
 const COMMAND = `node "${FAKE_PLAYER}" %volume% %filepath%`;
 
-const directory = mkdtempSync(path.join(tmpdir(), "cli-sound-"));
-afterAll(() => rmSync(directory, { recursive: true }));
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), "cli-sound-")));
+const originalPath = process.env["PATH"];
+const originalFolder = process.cwd();
+let folder: string;
+
+beforeEach(() => {
+  folder = mkdtempSync(path.join(root, "test-"));
+});
+afterEach(() => {
+  process.env["PATH"] = originalPath;
+  process.chdir(originalFolder);
+});
+afterAll(() => rmSync(root, { recursive: true }));
+
+/** Creates an executable file, and returns its path. */
+function install(name: string, code = "") {
+  const file = path.join(
+    folder,
+    isWindows && !path.extname(name) ? `${name}.exe` : name,
+  );
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, code);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+/** The arguments for a file, when only these programs are installed. */
+function commandFor(
+  installed: string[],
+  file: string,
+  playOptions?: PlayOptions,
+  playerOptions?: PlayerOptions,
+) {
+  for (const name of installed) install(name);
+  process.env["PATH"] = folder;
+  return new Player(playerOptions)
+    .createPlayCommand(file, playOptions)
+    .replaceAll(folder + path.sep, "")
+    .replaceAll(".exe", "");
+}
 
 function script(name: string, code: string) {
-  const file = path.join(directory, name);
+  const file = path.join(folder, name);
   writeFileSync(file, code);
   return `node "${file}" %filepath%`;
 }
+
+async function until(condition: () => boolean) {
+  while (!condition()) await Bun.sleep(10);
+}
+
+describe("built-in commands", () => {
+  test("get the volume in the scale of each player", () => {
+    const commands = (volume: number) =>
+      [
+        "ffplay",
+        "mpv",
+        "mpg123",
+        "mpg321",
+        "mplayer",
+        "afplay",
+        "play",
+        "cvlc",
+      ].map((name) => {
+        rmSync(folder, { recursive: true });
+        return commandFor([name], "a.mp3", { volume });
+      });
+    expect(commands(0.5)).toEqual([
+      "ffplay -autoexit -nodisp -af volume=0.5 a.mp3",
+      "mpv --no-video --audio-display=no --volume=50 a.mp3",
+      "mpg123 -f 16384 a.mp3",
+      "mpg321 -g 50 a.mp3",
+      "mplayer -vo null -softvol -volume 50 a.mp3",
+      "afplay -v 0.5 a.mp3",
+      "play -v 0.5 a.mp3",
+      "cvlc --gain=0.5 --play-and-exit a.mp3",
+    ]);
+    expect(commands(-1).join()).toBe(commands(0).join());
+    expect(commands(1000)[1]).toContain("--volume=1000 ");
+    expect(commands(1000)[4]).toContain("-volume 10000 ");
+  });
+
+  test("are skipped when they can't play the file", () => {
+    const all = ["mpg123", "afplay", "aplay"];
+    expect(commandFor(all, "a.mp3")).toStartWith("mpg123");
+    expect(commandFor(all, "a.WAV")).toStartWith("afplay");
+    expect(commandFor(all, "https://a.b/c.mp3?d=e.wav")).toStartWith("mpg123");
+    expect(commandFor(all, "without-extension")).toStartWith("mpg123");
+  });
+
+  test("fail when none of them can play the file", () => {
+    expect(() => commandFor(["aplay"], "a.mp3")).toThrow(
+      "audio players (aplay) can play this",
+    );
+    expect(() => commandFor(["aplay"], "https://a.b/c.wav")).toThrow(
+      "can play this",
+    );
+    expect(commandFor(["aplay"], "a.wav")).toBe("aplay a.wav");
+  });
+
+  test("fail when the file doesn't exist", async () => {
+    install("ffplay");
+    process.env["PATH"] = folder;
+    const missing = path.join(folder, "missing.wav");
+    await expect(new Player().play(missing)).rejects.toMatchObject({
+      code: "ENOENT",
+      path: missing,
+    });
+  });
+});
+
+describe("options", () => {
+  const options = (name: string) => ({ arguments: { mpv: `--${name}="a b"` } });
+
+  test("of play() win over the ones of the player", () => {
+    expect(
+      commandFor(
+        ["mpv"],
+        "a.wav",
+        { volume: 0.1, ...options("two") },
+        { volume: 0.9, ...options("one") },
+      ),
+    ).toMatch(
+      /^mpv ['"]--one=a b['"] ['"]--two=a b['"] --no-video .* --volume=10 a\.wav$/,
+    );
+  });
+
+  test("extendCommands and commands", () => {
+    const installed = ["mine", "mpv"];
+    const extendCommands = (commands: string[]) => {
+      commands.unshift("mine");
+      return commands;
+    };
+    expect(commandFor(installed, "a.wav", {}, { extendCommands })).toBe(
+      "mine a.wav",
+    );
+    expect(commandFor(installed, "a.wav")).toStartWith("mpv");
+    expect(
+      commandFor(
+        installed,
+        "a.wav",
+        {},
+        { commands: ["other", "mine -x %filepath%"] },
+      ),
+    ).toBe("mine -x a.wav");
+    expect(() => new Player({ commands: ["mine"], extendCommands })).toThrow(
+      "Only one of",
+    );
+  });
+});
 
 describe("transformers", () => {
   const add = (text: string) => ({
@@ -40,16 +197,32 @@ describe("transformers", () => {
     expect(JSON.parse(stdout)).toEqual(["1", "a1234"]);
   });
 
-  test("get the volume, also when it's the default one", async () => {
-    const half = { all: { volume: (volume: number) => volume / 2 } };
-    const player = new Player({
-      commands: [COMMAND],
-      argumentValueTransformers: half,
-    });
-    expect(JSON.parse((await player.play("a")).stdout)).toEqual(["0.5", "a"]);
+  test("receive the volume in the scale of the player", () => {
+    const received: number[] = [];
+    const volume = (value: number) => {
+      received.push(value);
+      return value / 2;
+    };
+    const argumentValueTransformers = { all: { volume }, mpv: { volume } };
     expect(
-      JSON.parse((await player.play("a", { volume: 0.5 })).stdout),
-    ).toEqual(["0.25", "a"]);
+      commandFor(["mpv"], "a.wav", { argumentValueTransformers }),
+    ).toContain("--volume=25 ");
+    expect(received).toEqual([1, 50]);
+  });
+
+  test("can't return something that isn't a path or a volume", () => {
+    for (const target of ["all", "mpv"]) {
+      const run = (transformers: object) =>
+        commandFor(["mpv"], "a.wav", {
+          argumentValueTransformers: { [target]: transformers },
+        });
+      expect(() => run({ filepath: () => "" })).toThrow("No file path");
+      expect(() => run({ filepath: () => ["a"] })).toThrow(TypeError);
+      for (const volume of [-1, NaN, Infinity, "1; id", undefined])
+        expect(() => run({ volume: () => volume })).toThrow(
+          "The volume must be a number",
+        );
+    }
   });
 });
 
@@ -64,14 +237,29 @@ describe("play", () => {
     expect(stderr.length).toBe(size);
   });
 
-  test("stops when the signal is aborted", async () => {
-    const command = script("endless.mjs", "setInterval(() => {}, 1000)");
+  test("stops the audio player when the signal is aborted", async () => {
+    const id = path.join(folder, "id");
+    const command = script(
+      "endless.mjs",
+      `import { renameSync, writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(`${id}.tmp`)}, String(process.pid));
+      renameSync(${JSON.stringify(`${id}.tmp`)}, ${JSON.stringify(id)});
+      setInterval(() => {}, 1000);`,
+    );
     const controller = new AbortController();
-    const playing = new Player({ commands: [command] }).play("a", {
-      signal: controller.signal,
+    const playing = new Player({ commands: [command] })
+      .play("a", { signal: controller.signal })
+      .catch((error: unknown) => error);
+    await until(() => existsSync(id));
+    controller.abort();
+    expect(await playing).toMatchObject({ name: "AbortError" });
+    await until(() => {
+      try {
+        return !process.kill(Number(readFileSync(id, "utf8")), 0);
+      } catch {
+        return true;
+      }
     });
-    setTimeout(() => controller.abort(), 100);
-    await expect(playing).rejects.toMatchObject({ name: "AbortError" });
   });
 
   test("rejects when the player fails", async () => {
@@ -79,63 +267,71 @@ describe("play", () => {
       "failing.mjs",
       `console.error("no sound"); process.exit(3)`,
     );
-    await expect(
-      new Player({ commands: [command] }).play("a"),
-    ).rejects.toMatchObject({
-      code: 3,
-      stderr: "no sound\n",
-    });
+    const error = await new Player({ commands: [command] })
+      .play("a")
+      .catch((error: unknown) => error);
+    expect(error).toMatchObject({ code: 3, stderr: "no sound\n" });
   });
 });
 
-describe("finding a player", () => {
-  const originalPath = process.env["PATH"];
-  const originalDirectory = process.cwd();
-  const extension = process.platform === "win32" ? ".exe" : "";
-  const inDirectory = (...names: string[]) => path.join(directory, ...names);
-
-  beforeAll(() => {
-    for (const folder of ["first", "second", "current"])
-      mkdirSync(inDirectory(folder));
-    mkdirSync(inDirectory("first", `player${extension}`));
-    for (const file of [
-      `second/player${extension}`,
-      `current/local${extension}`,
-    ]) {
-      writeFileSync(inDirectory(file), "");
-      chmodSync(inDirectory(file), 0o755);
-    }
-    writeFileSync(inDirectory("second", "not-executable"), "");
-    process.env["PATH"] = [
-      "",
-      inDirectory("first"),
-      inDirectory("second"),
-    ].join(path.delimiter);
-    process.chdir(inDirectory("current"));
-  });
-  afterAll(() => {
-    process.env["PATH"] = originalPath;
-    process.chdir(originalDirectory);
-  });
-
+describe("finding a program", () => {
   test("searches the PATH, and ignores folders and other files", () => {
-    expect(findExecutable("player")).toBe(
-      inDirectory("second", `player${extension}`),
+    mkdirSync(path.join(folder, "one", isWindows ? "player.exe" : "player"), {
+      recursive: true,
+    });
+    mkdirSync(path.join(folder, "two"));
+    if (!isWindows) symlinkSync(folder, path.join(folder, "two", "player"));
+    writeFileSync(path.join(folder, "two", "data"), "");
+    const player = install("three/player");
+    process.env["PATH"] = ["one", "two", "three"]
+      .map((name) => path.join(folder, name))
+      .join(path.delimiter);
+
+    expect(findExecutable("player")).toBe(player);
+    expect(findExecutable("data")).toBeUndefined();
+    expect(() => new Player({ commands: ["missing", "data"] })).toThrow(
+      "Couldn't find a suitable audio player",
     );
-    expect(findExecutable("not-executable")).toBeUndefined();
-    expect(findExecutable("missing")).toBeUndefined();
   });
 
-  test("doesn't run programs from the current folder unless it's asked to", () => {
+  test("only uses the current folder when it's asked to", () => {
+    const local = install("local");
+    process.chdir(folder);
+    process.env["PATH"] = ["", path.join(folder, "other")].join(path.delimiter);
     expect(findExecutable("local")).toBeUndefined();
-    expect(findExecutable("./local")).toEndWith(
-      path.join("current", `local${extension}`),
+    expect(path.normalize(findExecutable("./local") ?? "")).toBe(local);
+  });
+
+  test("accepts paths with spaces in quotes", () => {
+    const file = install("my programs/player");
+    const player = new Player({ commands: [`"${file}" -x %filepath%`] });
+    expect(player.createPlayCommand("a.wav")).toMatch(
+      /my programs.player(\.exe)?['"] -x a\.wav$/,
     );
   });
 
-  test("fails when none is installed", () => {
-    expect(
-      () => new Player({ commands: ["missing", "not-executable"] }),
-    ).toThrow("Couldn't find a suitable audio player");
+  test.skipIf(isWindows)('follows links before ".."', () => {
+    const player = install("real/player");
+    install("player");
+    mkdirSync(path.join(folder, "real/inner"));
+    symlinkSync("real/inner", path.join(folder, "link"));
+    process.chdir(folder);
+    expect(realpathSync.native(findExecutable("./link/../player") ?? "")).toBe(
+      player,
+    );
+  });
+
+  test.skipIf(!isWindows)("on Windows, only finds .exe and .com files", () => {
+    install("batch.cmd");
+    install("batch.bat");
+    const com = install("old.com");
+    const quoted = install("a;b/quoted");
+    process.env["PATH"] = `${folder};"${path.join(folder, "a;b")}"`;
+    expect(findExecutable("batch")).toBeUndefined();
+    expect(findExecutable("batch.cmd")).toBeUndefined();
+    expect(findExecutable("old")).toBe(com);
+    expect(findExecutable("quoted")).toBe(quoted);
+    process.chdir(folder);
+    expect(path.normalize(findExecutable(".\\old") ?? "")).toBe(com);
   });
 });

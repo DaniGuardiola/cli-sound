@@ -1,4 +1,4 @@
-import { afterAll, describe, test } from "bun:test";
+import { afterAll, describe, setDefaultTimeout, test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -11,7 +11,7 @@ import {
   replacePlaceholders,
   stringifyCommandLine,
 } from "../src/command-line.ts";
-import { DEFAULT_COMMANDS } from "../src/commands.ts";
+import { BUILT_IN_COMMANDS } from "../src/commands.ts";
 import { Player } from "../src/index.ts";
 
 const FAKE_PLAYER = fileURLToPath(
@@ -22,6 +22,8 @@ const NODE_PLAYER = `node "${FAKE_PLAYER}"`;
 const directory = mkdtempSync(path.join(tmpdir(), "cli-sound-"));
 const marker = path.join(directory, "executed");
 afterAll(() => rmSync(directory, { recursive: true }));
+
+setDefaultTimeout(60_000); // some tests start many processes, which is slow on Windows
 
 const HOSTILE_PATHS = [
   "with spaces  twice.wav",
@@ -54,8 +56,9 @@ async function playedArguments(player: Player, filePath: string) {
 }
 
 // Names that start with a symbol get a leading "./", which is the same file.
-function withoutDot([filePath]: string[]) {
-  return filePath?.replace(/^\.\//, "");
+function withoutDot(args: string[]) {
+  assert.equal(args.length, 1);
+  return args[0]?.replace(/^\.\//, "");
 }
 
 describe("play", () => {
@@ -89,7 +92,15 @@ describe("play", () => {
 
   test("does not let a path become an option", async () => {
     const player = new Player({ commands: [`${NODE_PLAYER} %filepath%`] });
-    for (const name of ["--script=evil.lua", "\u2013Loop", "@list", ":sout=x"])
+    for (const name of [
+      "12:30.wav",
+      "song: a.wav",
+      "subfile,,x:http://a",
+      "--script=evil.lua",
+      "\u2013Loop",
+      "@list",
+      ":sout=x",
+    ])
       assert.deepEqual(await playedArguments(player, name), [`./${name}`]);
     for (const name of ["a.wav", "/a.wav", "../a.wav", "https://a.b/c.mp3"])
       assert.deepEqual(await playedArguments(player, name), [name]);
@@ -152,6 +163,7 @@ describe("createPlayCommand", () => {
 
   test("quotes for cmd.exe on Windows", () => {
     const quote = (arg: string) => stringifyCommandLine([arg], "win32");
+    assert.equal(stringifyCommandLine(["*.wav"], "linux"), "'*.wav'");
     assert.equal(quote("C:\\ding.wav"), "C:\\ding.wav");
     assert.equal(quote("C:\\my sounds\\"), '"C:\\my sounds\\\\"');
     assert.equal(quote("a & calc.wav"), '"a & calc.wav"');
@@ -165,7 +177,7 @@ describe("command templates", () => {
   test("every default command parses on every platform", () => {
     const values = { filepath: "it's & a.wav", volume: 1 };
     for (const platform of ["linux", "darwin", "win32"] as const)
-      for (const command of DEFAULT_COMMANDS) {
+      for (const command of BUILT_IN_COMMANDS.keys()) {
         const args = replacePlaceholders(
           parseCommandLine(command, platform),
           values,
@@ -222,6 +234,7 @@ describe("command templates", () => {
       ["pwsh", "-c", "./play.ps1", "-File", "%filepath%"],
       ["env", "bash", "-c", "play '%filepath%'"],
       ["bash", "-c", "--", "play '%filepath%'"],
+      ["bash", "-c", "-o", "pipefail", "%filepath%"],
       ["bash", "-c", "-e", "%filepath%"],
       ["fish", "--command", "play '%filepath%'"],
       ["play", "|sox %filepath% -p"],
@@ -294,24 +307,29 @@ describe("command templates", () => {
       );
   });
 
-  test.skipIf(!hasPowerShell)("escape paths in PowerShell strings", () => {
-    const paths = HOSTILE_PATHS.concat(
-      ["'", "\u2018", "\u2019", "\u201a", "\u201b"].map(
-        (quote) => `a${quote}); New-Item '${marker}'; (${quote}b`,
-      ),
-    );
-    const [, ...args] = parseCommandLine(
-      `pwsh -NoProfile -c "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('%filepath%')))"`,
-    );
-    for (const filepath of paths) {
-      const [, ...finalArgs] = replacePlaceholders(["pwsh", ...args], {
-        filepath,
-        volume: 1,
-      });
-      const output = execFileSync(POWERSHELL, finalArgs, { encoding: "utf8" });
-      const received = Buffer.from(output, "base64").toString("utf8");
-      assert.equal(withoutDot([received]), filepath);
-    }
-    assert.equal(existsSync(marker), false);
-  });
+  test.skipIf(!hasPowerShell && process.platform !== "win32")(
+    "escape paths in PowerShell strings",
+    () => {
+      const paths = HOSTILE_PATHS.concat(
+        ["'", "\u2018", "\u2019", "\u201a", "\u201b"].map(
+          (quote) => `a${quote}); New-Item '${marker}'; (${quote}b`,
+        ),
+      );
+      const [, ...args] = parseCommandLine(
+        `pwsh -NoProfile -c "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('%filepath%')))"`,
+      );
+      for (const filepath of paths) {
+        const [, ...finalArgs] = replacePlaceholders(["pwsh", ...args], {
+          filepath,
+          volume: 1,
+        });
+        const output = execFileSync(POWERSHELL, finalArgs, {
+          encoding: "utf8",
+        });
+        const received = Buffer.from(output, "base64").toString("utf8");
+        assert.equal(withoutDot([received]), filepath);
+      }
+      assert.equal(existsSync(marker), false);
+    },
+  );
 });
