@@ -7,7 +7,8 @@ const PLACEHOLDER = /%(filepath|volume)%/g;
 const POWERSHELL = /^(powershell|pwsh)(\.exe)?$/i;
 const POSIX_SHELL = /^(a|ba|c|da|fi|k|mk|rba|tc|z)?sh(\.exe)?$/i;
 const CMD = /^cmd(\.exe)?$/i;
-const SOX = /(^|[\s/\\;|&(])(play|sox)(\.exe)?(\s|$)/i;
+// Also finds it in shell code, but not in the name of a folder of another player.
+const SOX = /(^|[^\w.-])(play|sox)(_ng)?(\.exe)?(?![\w.-]|[\\/][\w.])/i;
 
 function isWindows(platform: NodeJS.Platform) {
   return platform === "win32";
@@ -168,17 +169,23 @@ export function replacePlaceholders(
           `Pass it as a separate argument instead, for example: sh -c 'player "$1"' sh %filepath%`,
       );
 
-    // The entries of a playlist are not under our control, and SoX runs the ones
-    // that start with "|" as commands.
-    if (
-      /\.(m3u|pls)(\?|$)/i.test(values.filepath) &&
-      words.slice(0, index + 1).some((word) => SOX.test(word))
-    )
-      throw new Error("Playlists can't be played safely with SoX");
+    const isSox = words.slice(0, index + 1).some((word) => SOX.test(word));
+    if (isSox && /^(https?|ftp):/i.test(word))
+      throw new Error("URLs can't be played safely with SoX");
+    const wordValues = isSox
+      ? {
+          ...safeValues,
+          filepath: toSoxPath(
+            safeValues.filepath,
+            platform,
+            words[index - 1] === "--no-glob",
+          ),
+        }
+      : safeValues;
 
     return powerShellWords && !isScriptArgument(powerShellWords)
-      ? replaceInPowerShell(words, word, safeValues)
-      : replaceValues(word, safeValues);
+      ? replaceInPowerShell(words, word, wordValues)
+      : replaceValues(word, wordValues);
   });
 }
 
@@ -204,6 +211,46 @@ function toLiteralPath(filepath: string, platform: NodeJS.Platform) {
     (isWindows(platform) && filepath.startsWith("\\"));
   const isUrlLike = /^(https?|ftp):/i.test(filepath);
   return isPlain && !isUrlLike ? filepath : `./${filepath}`;
+}
+
+/**
+ * Makes SoX read the path as the name of one file.
+ *
+ * By itself, SoX expands wildcards, braces and "~", downloads URLs through a
+ * shell, and runs the entries of a playlist that start with "|" as commands.
+ */
+function toSoxPath(
+  filepath: string,
+  platform: NodeJS.Platform,
+  isLiteral: boolean,
+) {
+  if (/^(https?|ftp):/i.test(filepath))
+    throw new Error("URLs can't be played safely with SoX");
+  if (/\.(m3u|pls)(\?|$)/i.test(filepath))
+    throw new Error("Playlists can't be played safely with SoX");
+
+  const isExplicit = isWindows(platform)
+    ? /^([a-z]:|[\\/.])/i.test(filepath)
+    : /^[/.]/.test(filepath);
+  const literalPath = isExplicit ? filepath : `./${filepath}`;
+
+  if (isWindows(platform)) {
+    // Wildcards can't be escaped there, and Windows can turn characters outside
+    // of ASCII into them. The start can be "\\?\", for long paths. SoX also loses
+    // the drive of "C:a.wav", and reads short names like "A~1.WAV" as the long
+    // name, which can have any character.
+    if (
+      /[^ -~]|[*?"<>|]/.test(literalPath.replace(/^\\\\\?\\/, "")) ||
+      /^[a-z]:(?![\\/])/i.test(literalPath) ||
+      /~\d[^\\/]*$/.test(literalPath)
+    )
+      throw new Error(
+        "On Windows, SoX can only play safely paths with ASCII characters that are valid in file names, " +
+          'without short names like "A~1.WAV", and with a slash after the drive',
+      );
+    return literalPath;
+  }
+  return isLiteral ? literalPath : literalPath.replace(/[*?[\]{}\\]/g, "\\$&");
 }
 
 /** Whether a word after `sh` is an argument of the script, and not code. */

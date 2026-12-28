@@ -221,7 +221,7 @@ describe("command templates", () => {
       replacePlaceholders(["sh", "-c", 'play "$1"', "sh", "%filepath%"], {
         filepath: "a; b",
       }),
-      ["sh", "-c", 'play "$1"', "sh", "a; b"],
+      ["sh", "-c", 'play "$1"', "sh", "./a; b"],
     );
     assert.deepEqual(
       replacePlaceholders(
@@ -232,37 +232,99 @@ describe("command templates", () => {
     );
   });
 
-  test("do not let SoX run commands", () => {
-    const templates = [
-      ["play", "%filepath%"],
-      ["sh", "-c", 'play "$1" | cat', "sh", "%filepath%"],
-      ["pwsh", "-c", "& play '%filepath%'"],
-    ];
-    for (const template of templates) {
-      const play = (filepath: string) =>
-        replacePlaceholders(template, { filepath }, "linux").at(-1)!;
-      assert.ok(play("|id").includes("./|id"));
-      assert.ok(play("\\|id").includes("./\\|id"));
-      assert.ok(play("HTTP:$(id)").includes("./HTTP:$(id)"));
-      assert.ok(
-        play('ftp://a/$(id)`id`"\\ %A:b%').includes(
-          "ftp://a/%24(id)%60id%60%22%5C%20%25A:b%25",
-        ),
+  describe("with SoX", () => {
+    const play = (
+      filepath: string,
+      platform: NodeJS.Platform = "linux",
+      template = ["play", "%filepath%"],
+    ) => replacePlaceholders(template, { filepath }, platform).at(-1)!;
+
+    test("read any name as one file", () => {
+      for (const [name, expected] of [
+        ["a b's.wav", "./a b's.wav"],
+        ["ünïcödé.wav", "./ünïcödé.wav"],
+        ["../a.wav", "../a.wav"],
+        ["/a [1].wav", "/a \\[1\\].wav"],
+        ["h*.wav", "./h\\*.wav"],
+        ["h[t]?{a,b}\\", "./h\\[t\\]\\?\\{a,b\\}\\\\"],
+        ["~/a.wav", "./~/a.wav"],
+        ["reverb", "./reverb"],
+        ["|id", "./|id"],
+        ["http:$(id)", "./http:$(id)"],
+        ["c:h*", "./c:h\\*"],
+      ] as const)
+        assert.equal(play(name), expected);
+
+      assert.equal(
+        play("/a [1].wav", "linux", ["play", "--no-glob", "%filepath%"]),
+        "/a [1].wav",
       );
-      assert.ok(play("https://a/b?c=%20d").includes("https://a/b?c=%20d"));
-      for (const playlist of [
-        "a.m3u",
-        "/a.PLS",
-        "http://a/b.m3u",
-        "a.m3u?",
-        "http://a/b.pls?c?d",
+    });
+
+    test("reject URLs and playlists", () => {
+      for (const url of ["http://a/b.wav", "HTTPS://a/?b", "ftp://a/b.m3u"])
+        assert.throws(() => play(url), /URLs/);
+      assert.throws(
+        () => play("a", "linux", ["play", "http://a/%filepath%"]),
+        /URLs/,
+      );
+      for (const playlist of ["a.m3u", "/a.PLS", "a.m3u?x", "a.pls?"])
+        for (const options of [[], ["--no-glob"]])
+          assert.throws(
+            () => play(playlist, "linux", ["play", ...options, "%filepath%"]),
+            /Playlists/,
+          );
+      assert.equal(play("a.m3u", "linux", ["mpv", "%filepath%"]), "a.m3u");
+      assert.equal(play("h*.wav", "linux", ["mpv", "%filepath%"]), "h*.wav");
+    });
+
+    test("only accept plain names on Windows", () => {
+      for (const name of ["C:\\a [1].wav", "\\\\?\\C:\\a.wav", "..\\a.wav"])
+        assert.equal(play(name, "win32"), name);
+      assert.equal(play("reverb", "win32"), "./reverb");
+      for (const name of [
+        "h*",
+        "h?",
+        'h"',
+        "h<",
+        "h>",
+        "h|",
+        "h\uff0a",
+        "\u02ba",
+        "a\tb",
+        "a\nb",
+        "A~1.WAV",
       ])
-        assert.throws(() => play(playlist), /Playlists/);
-    }
-    assert.deepEqual(
-      replacePlaceholders(["mpv", "%filepath%"], { filepath: "a.m3u" }),
-      ["mpv", "a.m3u"],
-    );
+        assert.throws(() => play(`C:\\${name}`, "win32"), /On Windows/);
+      for (const name of ["D:a.wav", "C:A~1.WAV", "A~1.WAV"])
+        assert.throws(() => play(name, "win32"), /On Windows/);
+      assert.equal(play("C:\\A~1\\a.wav", "win32"), "C:\\A~1\\a.wav");
+    });
+
+    test("recognize it in other commands", () => {
+      for (const template of [
+        ["/usr/bin/sox", "%filepath%"],
+        ["sox_ng", "%filepath%"],
+        ["C:\\audio\\play.exe", "%filepath%"],
+        ["PLAY.EXE", "%filepath%"],
+        ["sh", "-c", 'play "$1" | cat', "sh", "%filepath%"],
+        ["sh", "-c", '"play" "$1"', "sh", "%filepath%"],
+        ["sh", "-c", '$(command -v play) "$1"', "sh", "%filepath%"],
+        ["pwsh", "-c", "& 'C:\\audio\\play.exe' '%filepath%'"],
+      ]) {
+        assert.ok(play("h*", "linux", template).includes("./h\\*"));
+        assert.throws(() => play("http://a", "linux", template), /URLs/);
+      }
+      for (const program of [
+        "playback",
+        "my-play",
+        "play-sound",
+        "soxr",
+        "/a/play/mpv",
+        "C:\\sox\\b.exe",
+      ])
+        assert.equal(play("h*", "linux", [program, "%filepath%"]), "h*");
+    });
   });
 
   test("keep Windows paths", () => {
