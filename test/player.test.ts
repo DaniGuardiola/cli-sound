@@ -100,7 +100,7 @@ describe("built-in commands", () => {
       });
     expect(commands(0.5)).toEqual([
       "ffplay -autoexit -nodisp -af volume=0.5 a.mp3",
-      "mpv --no-video --audio-display=no --volume=50 a.mp3",
+      "mpv --no-video --audio-display=no --volume=79 a.mp3",
       "mpg123 -f 16384 a.mp3",
       "mpg321 -g 50 a.mp3",
       "mplayer -vo null -softvol -volume 50 a.mp3",
@@ -109,7 +109,7 @@ describe("built-in commands", () => {
       "cvlc --gain=0.5 --play-and-exit a.mp3",
     ]);
     expect(commands(-1).join()).toBe(commands(0).join());
-    expect(commands(1000)[1]).toContain("--volume=1000 ");
+    expect(commands(2000)[1]).toContain("--volume=1000 ");
     expect(commands(1000)[4]).toContain("-volume 10000 ");
   });
 
@@ -154,7 +154,7 @@ describe("options", () => {
         { volume: 0.9, ...options("one") },
       ),
     ).toMatch(
-      /^mpv ['"]--one=a b['"] ['"]--two=a b['"] --no-video .* --volume=10 a\.wav$/,
+      /^mpv ['"]--one=a b['"] ['"]--two=a b['"] --no-video .* --volume=46 a\.wav$/,
     );
   });
 
@@ -207,8 +207,8 @@ describe("transformers", () => {
     const argumentValueTransformers = { all: { volume }, mpv: { volume } };
     expect(
       commandFor(["mpv"], "a.wav", { argumentValueTransformers }),
-    ).toContain("--volume=25 ");
-    expect(received).toEqual([1, 50]);
+    ).toContain("--volume=39.5 ");
+    expect(received).toEqual([1, 79]);
   });
 
   test("can't return something that isn't a path or a volume", () => {

@@ -33,18 +33,18 @@ npx cli-sound --volume 0.5 done.wav
 ```ts
 const player = new Player({ volume: 0.5 });
 await player.play("done.wav");
-await player.play("https://example.com/done.mp3", { volume: 0.8 });
+await player.play("error.wav", { volume: 0.8 });
 ```
 
-`new Player()` finds the first [audio player](#audio-players) that is installed, so create it once and reuse it. It accepts these options:
+`new Player()` looks for the [audio players](#audio-players) that are installed, so create it once and reuse it. It accepts these options:
 
-| Option                      |                                                                                                         |
-| --------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `volume`                    | 0 is silent and 1, the default, is the original volume. Some players can go higher, and some ignore it. |
-| `commands`                  | The [commands](#your-own-commands) to use instead of the built-in ones.                                 |
-| `extendCommands`            | A function that receives the built-in commands and returns the ones to use.                             |
-| `arguments`                 | [Extra arguments](#extra-arguments) for each audio player.                                              |
-| `argumentValueTransformers` | Functions that [change the path or the volume](#change-the-path-or-the-volume) for each audio player.   |
+| Option                      |                                                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `volume`                    | 0 is silent, 0.5 is half and 1, the default, is the original volume. Some players can go higher, and some ignore it. |
+| `commands`                  | The [commands](#your-own-commands) to use instead of the built-in ones.                                              |
+| `extendCommands`            | A function that receives the built-in commands and returns the ones to use.                                          |
+| `arguments`                 | [Extra arguments](#extra-arguments) for each audio player.                                                           |
+| `argumentValueTransformers` | Functions that [change the path or the volume](#change-the-path-or-the-volume) for each audio player.                |
 
 `play()` returns a promise that resolves when the sound ends, with what the audio player printed (`stdout` and `stderr`). It accepts `volume`, `arguments`, `argumentValueTransformers` and `signal`.
 
@@ -54,14 +54,20 @@ await player.play("https://example.com/done.mp3", { volume: 0.8 });
 const controller = new AbortController();
 setTimeout(() => controller.abort(), 1000);
 
-await player.play("music.mp3", { signal: controller.signal });
+try {
+  await player.play("music.mp3", { signal: controller.signal });
+} catch (error) {
+  if (!controller.signal.aborted) throw error;
+}
 ```
 
 When it's stopped, `play()` rejects with an `AbortError`.
 
 ### If it can't play
 
-`new Player()` throws if no audio player is installed, and `play()` rejects if the audio player fails, for example because the file doesn't exist. For a sound that is only a nice extra, ignore both:
+`new Player()` throws if no audio player is installed. `play()` rejects if the file doesn't exist, if none of the installed audio players can play it, or if the audio player fails. Some of them, like `ffplay`, don't say so when a file is damaged.
+
+For a sound that is only a nice extra, ignore all of that:
 
 ```ts
 async function ding() {
@@ -75,24 +81,24 @@ async function ding() {
 
 ## Audio players
 
-The first one of this list that is installed is used:
+The first one of this list that is installed and can play the file is used:
 
-| Name             | Usually on          | Volume | Tested | Notes                                                 |
-| ---------------- | ------------------- | ------ | ------ | ----------------------------------------------------- |
-| `ffplay`         | any, with FFmpeg    | ✓      | ✓      |                                                       |
-| `mpv`            | any                 | ✓      | ✓      |                                                       |
-| `mpg123`         | any                 | ✓      | ✓      | MP3 only                                              |
-| `mpg321`         | Linux, macOS        | ✓      | ✓      | MP3 only                                              |
-| `mplayer`        | any                 | ✓      | ✓      |                                                       |
-| `afplay`         | macOS, always       | ✓      | ✓      |                                                       |
-| `play`           | Linux, macOS (SoX)  | ✓      |        | No playlists, because SoX runs commands found in them |
-| `omxplayer`      | old Raspberry Pi OS |        |        |                                                       |
-| `aplay`          | Linux, with ALSA    |        |        | WAV only                                              |
-| `cmdmp3`         | Windows             |        |        | MP3 only                                              |
-| `cvlc`           | Linux, with VLC     | ✓      |        |                                                       |
-| `powershell.exe` | Windows, always     |        |        | WAV only                                              |
+| Name             | Usually on          | Plays               | URLs | Volume | Notes                                                   |
+| ---------------- | ------------------- | ------------------- | ---- | ------ | ------------------------------------------------------- |
+| `ffplay`         | any, with FFmpeg    | almost anything     | ✓    | ✓      |                                                         |
+| `mpv`            | any                 | almost anything     | ✓    | ✓      |                                                         |
+| `mpg123`         | any                 | MP3                 | ✓    | ✓      |                                                         |
+| `mpg321`         | Linux, macOS        | MP3                 | ✓    | ✓      |                                                         |
+| `mplayer`        | any                 | almost anything     | ✓    | ✓      |                                                         |
+| `afplay`         | macOS, always       | most common formats |      | ✓      |                                                         |
+| `play`           | Linux, macOS (SoX)  | most common formats | ✓    | ✓      | No playlists, because SoX runs commands found in them   |
+| `omxplayer`      | old Raspberry Pi OS | most common formats | ✓    |        | Not tested                                              |
+| `aplay`          | Linux, with ALSA    | WAV, AU, VOC        |      |        |                                                         |
+| `cmdmp3`         | Windows             | MP3                 |      |        | Not tested                                              |
+| `cvlc`           | Linux, with VLC     | almost anything     | ✓    | ✓      | Sounds of a second or less can be silent, a VLC problem |
+| `powershell.exe` | Windows, always     | WAV                 | ✓    |        |                                                         |
 
-**Use WAV files** if you don't know what your users have installed. The players that come with macOS and Windows can both play them.
+**Use WAV files** if you don't know what your users have installed. macOS and Windows can always play them, and so can most Linux desktops.
 
 ### Your own commands
 
@@ -105,7 +111,7 @@ const player = new Player({
 });
 ```
 
-`%filepath%` and `%volume%` are replaced with their values. With only the name of a program, the path is its only argument.
+`%filepath%` and `%volume%` are replaced with their values. With only the name of a program, the path is its only argument. If the path of the program has spaces, put it in quotes.
 
 Commands don't run in a shell. You can quote arguments, but pipes, redirections, variables and so on throw an error. Don't add quotes around `%filepath%` for paths with spaces, because they already work. If you do need a shell, pass the path as an argument:
 
@@ -114,6 +120,8 @@ const player = new Player({
   commands: [`sh -c 'my-player "$1" | tee log.txt' sh %filepath%`],
 });
 ```
+
+Stopping a sound only stops the program in the command, so with a shell, the audio player can go on.
 
 In PowerShell code, write the path as `'%filepath%'`, with single quotes. If your command runs any other kind of code, such as a script for `ssh`, handling the path safely there is up to you.
 
@@ -138,22 +146,22 @@ const player = new Player({
 });
 ```
 
-The ones in `all` run first, for every audio player. By the time the ones of a specific audio player run, `volume` already has the scale of that audio player: `mpv` goes from 0 to 100, for example.
+The ones in `all` run first, for every audio player. By the time the ones of a specific audio player run, `volume` already has the scale of that audio player: it goes from 0 to 100 in `mpv`, for example.
 
 ### See the command
 
 ```ts
 console.log(player.createPlayCommand("done.wav"));
-// afplay -v 1 done.wav
+// /usr/bin/afplay -v 1 done.wav
 ```
 
-It takes the same options as `play()`, and doesn't run anything. The result is quoted for `sh`, or for `cmd.exe` on Windows. Don't run it in PowerShell, which follows different rules.
+It takes the same options as `play()`, except `signal`, and doesn't run anything. The result is quoted for `sh`, or for `cmd.exe` on Windows. Don't run it in PowerShell, which follows different rules.
 
 ## Is it safe with any file name?
 
 With the built-in commands, yes. Audio players start directly, not through a shell, so a file name can't run commands or add options. Versions before 1.1.4 did have that problem, so update if you use one of them.
 
-What is inside of the file is up to the audio player. Some of them follow playlists, for example, so be careful with files that you don't trust.
+What is inside the file is up to the audio player. Some of them follow playlists, for example, so be careful with files that you don't trust.
 
 ## Contributing
 

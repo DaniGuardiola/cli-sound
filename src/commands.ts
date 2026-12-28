@@ -37,7 +37,10 @@ function percent(volume: number): number {
 
 export const BUILT_IN_TRANSFORMERS: ArgumentValueTransformersMap = {
   all: { volume: (volume) => Math.max(0, volume) },
-  mpv: { volume: (volume) => Math.min(1000, percent(volume)) },
+  // mpv cubes the volume. This way, 0.5 is as loud as in the others.
+  mpv: {
+    volume: (volume) => Math.min(1000, Math.round(percent(Math.cbrt(volume)))),
+  },
   mpg123: { volume: (volume) => Math.round(volume * 32768) },
   mpg321: { volume: percent },
   mplayer: { volume: (volume) => Math.min(10000, percent(volume)) },
