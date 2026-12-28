@@ -67,8 +67,9 @@ function commandFor(
   process.env["PATH"] = folder;
   return new Player(playerOptions)
     .createPlayCommand(file, playOptions)
-    .replaceAll(folder + path.sep, "")
-    .replaceAll(".exe", "");
+    .replace(folder + path.sep, "")
+    .replace(".exe", "")
+    .replace(/^"(\w+)"/, "$1"); // Windows quotes the path of the temporary folder;
 }
 
 function script(name: string, code: string) {
