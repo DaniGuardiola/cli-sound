@@ -1,5 +1,18 @@
 # cli-sound
 
+## 1.1.5
+
+### Patch Changes
+
+- **Security:** finish the fix of 1.1.4 for people who play sounds with SoX (`play`). SoX expands wildcards and downloads URLs through a shell by itself. If someone could choose the name of the sound and also create other files, `play()` and `createPlayCommand()` could still run a command. What changes, only with SoX:
+
+  - URLs throw an error. To play them, install another player, such as `mpv`, or download them first.
+  - Names with `*`, `?`, `[`, `{` or a leading `~` play the file with exactly that name. Before, `sound[1].wav` could play `sound1.wav`. Patterns can't play several files anymore, and `~/` is not your home folder.
+  - SoX gets those characters escaped with a backslash, and relative paths with `./` in front. You can see this in `createPlayCommand()` and in SoX's messages. If you escaped the names yourself, stop doing it.
+  - If you pass `--no-glob` to SoX in `arguments` or in `SOX_OPTS`, remove it. It's not needed anymore, and names with those characters fail with it. In your own command, it must be right before `%filepath%`. With a shell: `sh -c 'play "$@"' sh --no-glob %filepath%`.
+  - All of this also applies to your own command if it contains the word `play` or `sox`, even if it starts another program.
+  - On Windows, only paths with ASCII characters can be played. Short names like `SOUND~1.WAV` and drives without a slash (`D:sound.wav`) throw an error.
+
 ## 1.1.4
 
 ### Patch Changes

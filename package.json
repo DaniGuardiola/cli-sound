@@ -1,6 +1,6 @@
 {
   "name": "cli-sound",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Play sounds from Node.js and the terminal, with the audio players that are already installed.",
   "keywords": [
     "sound",

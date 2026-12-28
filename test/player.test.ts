@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { findExecutable } from "../src/find-executable.ts";
 import { Player, type PlayerOptions, type PlayOptions } from "../src/index.ts";
@@ -105,7 +106,7 @@ describe("built-in commands", () => {
       "mpg321 -g 50 a.mp3",
       "mplayer -vo null -softvol -volume 50 a.mp3",
       "afplay -v 0.5 a.mp3",
-      "play -v 0.5 a.mp3",
+      "play -v 0.5 ./a.mp3",
       "cvlc --gain=0.5 --play-and-exit a.mp3",
     ]);
     expect(commands(-1).join()).toBe(commands(0).join());
@@ -118,7 +119,15 @@ describe("built-in commands", () => {
     expect(commandFor(all, "a.mp3")).toStartWith("mpg123");
     expect(commandFor(all, "a.WAV")).toStartWith("afplay");
     expect(commandFor(all, "https://a.b/c.mp3?d=e.wav")).toStartWith("mpg123");
-    expect(commandFor(all, "without-extension")).toStartWith("mpg123");
+    // Without a known extension, it could be anything.
+    for (const name of [
+      "sound",
+      "Vol. 2",
+      "https://radio.example.com:80/",
+      "https://a.b/c.php?d",
+    ])
+      expect(commandFor(all, name)).toStartWith("mpg123");
+    expect(commandFor(["play", "cvlc"], "a.m3u")).toStartWith("cvlc");
   });
 
   test("fail when none of them can play the file", () => {
@@ -139,6 +148,44 @@ describe("built-in commands", () => {
       code: "ENOENT",
       path: missing,
     });
+  });
+});
+
+test("file:// URLs are read as files", () => {
+  const file = path.join(folder, "a b.wav");
+  const player = new Player({ commands: [COMMAND] });
+  expect(player.createPlayCommand(pathToFileURL(file).href)).toBe(
+    player.createPlayCommand(file),
+  );
+});
+
+// On Windows, only real .exe files can be players.
+describe.skipIf(isWindows)("play() with a built-in command", () => {
+  const start = (name: string) => {
+    install(name, `#!/bin/sh\necho "$0" "$@"\n`);
+    process.env["PATH"] = folder;
+    return new Player({ volume: 0.5 });
+  };
+
+  test("starts the program that was found, also if the PATH changes", async () => {
+    const player = start("afplay");
+    const sound = install("a.wav");
+    process.env["PATH"] = "/usr/bin:/bin";
+    const { stdout } = await player.play(sound);
+    expect(stdout).toBe(`${path.join(folder, "afplay")} -v 0.5 ${sound}\n`);
+  });
+
+  test("doesn't look for URLs in the disk", async () => {
+    for (const url of ["https://a.b/c.mp3", "rtsp://a.b/c"])
+      expect((await start("ffplay").play(url)).stdout).toEndWith(` ${url}\n`);
+  });
+
+  test("checks the file that the transformers return", async () => {
+    const sound = install("sounds/a.mp3");
+    const { stdout } = await start("mpg123").play("a.wav", {
+      argumentValueTransformers: { all: { filepath: () => sound } },
+    });
+    expect(stdout).toEndWith(` ${sound}\n`);
   });
 });
 
@@ -178,6 +225,13 @@ describe("options", () => {
     ).toBe("mine -x a.wav");
     expect(() => new Player({ commands: ["mine"], extendCommands })).toThrow(
       "Only one of",
+    );
+    install("sh");
+    expect(
+      () => new Player({ commands: ["mine", "sh -c 'x %filepath%'"] }),
+    ).toThrow("shell code");
+    expect(() => new Player({ commands: ["mine", "other | x"] })).toThrow(
+      "shell syntax",
     );
   });
 });

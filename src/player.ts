@@ -1,6 +1,7 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { access } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
@@ -12,6 +13,7 @@ import {
 import {
   BUILT_IN_COMMANDS,
   BUILT_IN_TRANSFORMERS,
+  KNOWN_FORMATS,
   type Support,
 } from "./commands.ts";
 import { findExecutable } from "./find-executable.ts";
@@ -49,14 +51,13 @@ function findCommand(command: string): InstalledCommand | undefined {
 function canPlay({ support }: InstalledCommand, filepath: string): boolean {
   if (!support) return true;
   const url = isUrl(filepath);
-  const extension = path
-    .extname(url ? filepath.replace(/[?#].*$/s, "") : filepath)
-    .toLowerCase();
-  return (
-    (support.urls || !url) &&
-    // Without an extension, there is no way to know.
-    (!support.formats || !extension || support.formats.includes(extension))
-  );
+  if (url && !support.urls) return false;
+
+  const file =
+    url && URL.canParse(filepath) ? new URL(filepath).pathname : filepath;
+  const format = path.extname(file).toLowerCase();
+  if (!KNOWN_FORMATS.includes(format)) return true;
+  return support.formats?.includes(format) ?? !support.except?.includes(format);
 }
 
 /**
@@ -146,6 +147,8 @@ export class Player {
       "all",
       options,
     );
+    if (/^file:\/\//i.test(values.filepath))
+      values.filepath = fileURLToPath(values.filepath);
 
     const command = this.#commands.find((command) =>
       canPlay(command, values.filepath),
@@ -181,7 +184,8 @@ export class Player {
    * Plays an audio file, or a URL if there is an audio player that can.
    *
    * The promise resolves with the output of the audio player when the sound
-   * ends, and rejects if the file doesn't exist or the audio player fails.
+   * ends, and rejects if the audio player fails. With the built-in commands, it
+   * also rejects if the file doesn't exist.
    */
   async play(
     filePath: string,
@@ -197,6 +201,7 @@ export class Player {
       // Some players print their progress all the time. With the default limit of
       // 1 MB, they would be stopped in the middle of a long sound.
       maxBuffer: Infinity,
+      windowsHide: true,
       ...(signal && { signal }),
     });
   }

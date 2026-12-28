@@ -3,8 +3,28 @@ import type { ArgumentValueTransformersMap } from "./types.ts";
 const MP3 = [".mp3", ".mp2", ".mp1", ".mpga"];
 const WAV = [".wav", ".wave"];
 
-/** What a built-in command can play. Without `formats`, any common format. */
-export type Support = { formats?: string[]; urls: boolean };
+const PLAYLISTS = [".m3u", ".pls"];
+
+/** The formats that decide which player to use. Others could be anything. */
+export const KNOWN_FORMATS: string[] = [
+  ...[...MP3, ...WAV, ...PLAYLISTS],
+  ...[
+    ".aac",
+    ".aif",
+    ".aiff",
+    ".au",
+    ".caf",
+    ".flac",
+    ".m4a",
+    ".mid",
+    ".midi",
+    ".mka",
+  ],
+  ...[".mp4", ".oga", ".ogg", ".opus", ".voc", ".weba", ".webm", ".wma"],
+];
+
+/** What a built-in command can play: only some `formats`, or any `except` some. */
+export type Support = { formats?: string[]; except?: string[]; urls: boolean };
 
 /** In order of preference. The README has a table with the same information. */
 export const BUILT_IN_COMMANDS: ReadonlyMap<string, Support> = new Map<
@@ -19,8 +39,8 @@ export const BUILT_IN_COMMANDS: ReadonlyMap<string, Support> = new Map<
   ["mpg123 -f %volume% %filepath%", { formats: MP3, urls: true }],
   ["mpg321 -g %volume% %filepath%", { formats: MP3, urls: true }],
   ["mplayer -vo null -softvol -volume %volume% %filepath%", { urls: true }],
-  ["afplay -v %volume% %filepath%", { urls: false }],
-  ["play -v %volume% %filepath%", { urls: true }], // SoX
+  ["afplay -v %volume% %filepath%", { except: PLAYLISTS, urls: false }],
+  ["play -v %volume% %filepath%", { except: PLAYLISTS, urls: false }], // SoX
   ["omxplayer %filepath%", { urls: true }], // `--vol` is in millibels
   ["aplay %filepath%", { formats: [...WAV, ".au", ".voc"], urls: false }],
   ["cmdmp3 %filepath%", { formats: MP3, urls: false }],

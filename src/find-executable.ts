@@ -38,7 +38,10 @@ function pathFolders(): string[] {
   if (!isWindows)
     return (process.env["PATH"] ?? "/usr/bin:/bin").split(":").filter(Boolean);
   // Folders with a semicolon are in quotes.
-  const folders = process.env["PATH"]?.match(/("[^"]*"|[^;"])+/g) ?? [];
+  // Workers get a copy of the environment where the case of the names matters.
+  const [, value] =
+    Object.entries(process.env).find(([name]) => /^path$/i.test(name)) ?? [];
+  const folders = value?.match(/("[^"]*"|[^;"])+/g) ?? [];
   return folders.map((folder) => folder.replaceAll('"', "")).filter(Boolean);
 }
 

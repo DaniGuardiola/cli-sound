@@ -33,7 +33,7 @@ npx cli-sound --volume 0.5 done.wav
 ```ts
 const player = new Player({ volume: 0.5 });
 await player.play("done.wav");
-await player.play("error.wav", { volume: 0.8 });
+await player.play(import.meta.resolve("./error.wav"), { volume: 0.8 });
 ```
 
 `new Player()` looks for the [audio players](#audio-players) that are installed, so create it once and reuse it. It accepts these options:
@@ -45,6 +45,8 @@ await player.play("error.wav", { volume: 0.8 });
 | `extendCommands`            | A function that receives the built-in commands and returns the ones to use.                                          |
 | `arguments`                 | [Extra arguments](#extra-arguments) for each audio player.                                                           |
 | `argumentValueTransformers` | Functions that [change the path or the volume](#change-the-path-or-the-volume) for each audio player.                |
+
+Paths are relative to the folder where the program runs, like in the rest of Node.js. For a file next to your code, use `import.meta.resolve()`.
 
 `play()` returns a promise that resolves when the sound ends, with what the audio player printed (`stdout` and `stderr`). It accepts `volume`, `arguments`, `argumentValueTransformers` and `signal`.
 
@@ -65,7 +67,7 @@ When it's stopped, `play()` rejects with an `AbortError`.
 
 ### If it can't play
 
-`new Player()` throws if no audio player is installed. `play()` rejects if the file doesn't exist, if none of the installed audio players can play it, or if the audio player fails. Some of them, like `ffplay`, don't say so when a file is damaged.
+`new Player()` throws if no audio player is installed. `play()` rejects if the file doesn't exist, if none of the installed audio players can play it, or if the audio player fails. Some of them, like `ffplay`, don't say so when a file is damaged. With [your own commands](#your-own-commands), a missing file is also up to the audio player.
 
 For a sound that is only a nice extra, ignore all of that:
 
@@ -91,7 +93,7 @@ The first one of this list that is installed and can play the file is used:
 | `mpg321`         | Linux, macOS        | MP3                 | ✓    | ✓      |                                                         |
 | `mplayer`        | any                 | almost anything     | ✓    | ✓      |                                                         |
 | `afplay`         | macOS, always       | most common formats |      | ✓      |                                                         |
-| `play`           | Linux, macOS (SoX)  | most common formats | ✓    | ✓      | No playlists, because SoX runs commands found in them   |
+| `play`           | Linux, macOS (SoX)  | most common formats |      | ✓      | No playlists or URLs, because of how SoX opens them     |
 | `omxplayer`      | old Raspberry Pi OS | most common formats | ✓    |        | Not tested                                              |
 | `aplay`          | Linux, with ALSA    | WAV, AU, VOC        |      |        |                                                         |
 | `cmdmp3`         | Windows             | MP3                 |      |        | Not tested                                              |
@@ -111,7 +113,7 @@ const player = new Player({
 });
 ```
 
-`%filepath%` and `%volume%` are replaced with their values. With only the name of a program, the path is its only argument. If the path of the program has spaces, put it in quotes.
+`%filepath%` and `%volume%` are replaced with their values. The first command that is installed gets every file. With only the name of a program, the path is its only argument. If the path of the program has spaces, put it in quotes.
 
 Commands don't run in a shell. You can quote arguments, but pipes, redirections, variables and so on throw an error. Don't add quotes around `%filepath%` for paths with spaces, because they already work. If you do need a shell, pass the path as an argument:
 
@@ -141,12 +143,12 @@ import path from "node:path";
 const player = new Player({
   argumentValueTransformers: {
     all: { filepath: (filepath) => path.join("sounds", filepath) },
-    mpv: { volume: (volume) => volume * 0.8 },
+    ffplay: { volume: (volume) => volume * 0.8 },
   },
 });
 ```
 
-The ones in `all` run first, for every audio player. By the time the ones of a specific audio player run, `volume` already has the scale of that audio player: it goes from 0 to 100 in `mpv`, for example.
+The ones in `all` run first, for every audio player, and receive the volume that you set. The ones for a specific audio player run last, and receive the number that it's going to get: for example, 16384 instead of 0.5 in `mpg123`.
 
 ### See the command
 
@@ -159,7 +161,7 @@ It takes the same options as `play()`, except `signal`, and doesn't run anything
 
 ## Is it safe with any file name?
 
-With the built-in commands, yes. Audio players start directly, not through a shell, so a file name can't run commands or add options. Versions before 1.1.4 did have that problem, so update if you use one of them.
+With the built-in commands, yes. Audio players start directly, not through a shell, so a file name can't run commands or add options. Versions before 1.1.5 did have that problem, so update if you use one of them.
 
 What is inside the file is up to the audio player. Some of them follow playlists, for example, so be careful with files that you don't trust.
 
