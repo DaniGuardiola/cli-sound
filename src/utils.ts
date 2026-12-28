@@ -4,20 +4,7 @@ import {
   type PreparedCommand,
 } from "./types.js";
 
-const ARG_REPLACEMENTS = {
-  filepath: "%filepath%",
-  volume: "%volume%",
-};
-
 const COMMAND_REGEXP = /^(?<name>\S+)( (?<arguments>.+))?$/;
-
-export function replaceArguments(command: string, args: ArgumentValues) {
-  return Object.entries(args).reduce(
-    (command, [name, value]) =>
-      command.replace(new RegExp(`%${name}%`, "g"), String(value)),
-    command,
-  );
-}
 
 export function prepareCommand(command: string): PreparedCommand {
   const match = command.match(COMMAND_REGEXP);
@@ -25,7 +12,7 @@ export function prepareCommand(command: string): PreparedCommand {
     throw new Error(`Invalid command: ${command}`);
   return {
     name: match.groups.name,
-    arguments: match.groups.arguments ?? ARG_REPLACEMENTS.filepath,
+    arguments: match.groups.arguments ?? "%filepath%",
   };
 }
 

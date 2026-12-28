@@ -12,7 +12,7 @@ export const DEFAULT_COMMANDS = [
   "aplay %filepath%", // Linux (ALSA sound system)
   "cmdmp3 %filepath%", // Windows - untested
   "cvlc --gain=%volume% --play-and-exit %filepath%", // Linux, Windows, macOS - untested
-  "powershell.exe -c (New-Object Media.SoundPlayer '%filepath%').PlaySync()", // Windows - untested
+  `powershell.exe -c "(New-Object Media.SoundPlayer '%filepath%').PlaySync()"`, // Windows - untested
 ];
 
 function clamped(

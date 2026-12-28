@@ -1,8 +1,13 @@
-import { exec as execCb } from "node:child_process";
+import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 
 import findExec from "find-exec";
 
+import {
+  parseCommandLine,
+  replacePlaceholders,
+  stringifyCommandLine,
+} from "./command-line.js";
 import { BASE_ARGUMENT_TRANSFORMERS, DEFAULT_COMMANDS } from "./commands.js";
 import {
   type ArgumentValues,
@@ -12,9 +17,9 @@ import {
   type PreparedCommand,
   type SharedOptions,
 } from "./types.js";
-import { applyTransformer, prepareCommand, replaceArguments } from "./utils.js";
+import { applyTransformer, prepareCommand } from "./utils.js";
 
-const exec = promisify(execCb);
+const execFile = promisify(execFileCb);
 
 /**
  * A "player" that can be used to play an audio file.
@@ -57,6 +62,9 @@ export class Player {
     this.#command = command;
 
     if (options) this.#options = options;
+
+    // Fail early if the command is not supported.
+    replacePlaceholders(this.#parseCommand(), { filepath: "a", volume: 1 });
   }
 
   #transformArgumentValue<K extends keyof ArgumentValues>(
@@ -105,14 +113,8 @@ export class Player {
     }, {} as ArgumentValues);
   }
 
-  /**
-   * Creates a command that can be used to play an audio file.
-   *
-   * Useful if you want to use your own method to play the audio file, or just
-   * want to see what command will be used for debugging purposes.
-   */
-  createPlayCommand(filePath: string, options: PlayOptions = {}) {
-    const resolvedCommand = [
+  #parseCommand(options: PlayOptions = {}) {
+    const command = [
       this.#command.name,
       this.#options.arguments?.[this.#command.name],
       options.arguments?.[this.#command.name],
@@ -121,13 +123,46 @@ export class Player {
       .filter(Boolean)
       .join(" ");
 
+    // Node.js versions without the fix for CVE-2024-27980 run these with cmd.exe.
+    if (/\.(bat|cmd)$/i.test(this.#command.name))
+      throw new Error("Batch files can't be used as players");
+
+    return parseCommandLine(command);
+  }
+
+  /** Returns the player's executable and arguments for an audio file. */
+  #createPlayArguments(filePath: string, options: PlayOptions) {
+    if (typeof filePath !== "string")
+      throw new TypeError(
+        `The file path must be a string, received ${typeof filePath}`,
+      );
+
     const transformedArgumentValues = this.#transformArgumentValues(
       { filepath: filePath, volume: options.volume ?? this.#options.volume },
       this.#command.name,
       this.#options.argumentValueTransformers,
     );
 
-    return replaceArguments(resolvedCommand, transformedArgumentValues);
+    if (typeof transformedArgumentValues.filepath !== "string")
+      throw new TypeError("The transformed file path must be a string");
+
+    return replacePlaceholders(
+      this.#parseCommand(options),
+      transformedArgumentValues,
+    );
+  }
+
+  /**
+   * Creates a command that can be used to play an audio file.
+   *
+   * Useful if you want to use your own method to play the audio file, or just
+   * want to see what command will be used for debugging purposes.
+   *
+   * The command is quoted for the default shell of the current platform (`sh`,
+   * or `cmd.exe` on Windows), which is the one `child_process.exec` uses.
+   */
+  createPlayCommand(filePath: string, options: PlayOptions = {}) {
+    return stringifyCommandLine(this.#createPlayArguments(filePath, options));
   }
 
   /**
@@ -137,7 +172,7 @@ export class Player {
    * stdout and stderr of the command.
    */
   async play(filePath: string, options: PlayOptions = {}) {
-    const command = this.createPlayCommand(filePath, options);
-    return await exec(command);
+    const [program, ...args] = this.#createPlayArguments(filePath, options);
+    return await execFile(program, args);
   }
 }

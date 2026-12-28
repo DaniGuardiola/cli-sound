@@ -58,7 +58,7 @@ await player.play("path/to/sound.mp3");
 
 ## <a name='Howitworks'></a>How it works
 
-This package will go through a list of programs, find the first one available, and attempt to use it to play the sound. It uses the `exec` function from the `node:child_process` module internally.
+This package will go through a list of programs, find the first one available, and attempt to use it to play the sound. The program is started directly, not through a shell, so file names can't run commands.
 
 The default list of programs is as follows:
 
@@ -99,6 +99,8 @@ one of the following formats:
 - `command`
 - `command <arguments>` where arguments must contain `%filepath%` and
   optionally `%volume%`
+
+Arguments can be quoted, but other shell syntax (pipes, redirections, variables...) is not supported. Don't add quotes around `%filepath%` to handle spaces: they are not needed, except in PowerShell code, where it must be written as `'%filepath%'`. If your command includes shell or PowerShell code, or a program that interprets its arguments as code, like `ssh`, making sure that it handles the path safely is up to you.
 
 **`extendCommands`** - `(defaultCommands: string[]) => string[]`
 
@@ -170,7 +172,7 @@ If you want to obtain the command that will be used to play the sound, you can u
 console.log(player.createPlayCommand("path/to/sound.mp3"));
 ```
 
-It takes the same arguments as the `play`` method, but it doesn't execute the command: it just returns it synchronously instead.
+It takes the same arguments as the `play` method, but it doesn't execute the command: it just returns it synchronously instead. The command is quoted for the default shell of the current platform (`sh`, or `cmd.exe` on Windows). Don't run it in PowerShell, which follows different rules.
 
 This can be useful for debugging or logging purposes, or if you want to use the command differently.
 
@@ -178,7 +180,9 @@ This can be useful for debugging or logging purposes, or if you want to use the 
 
 Install [bun](https://bun.sh/) and install dependencies with `bun i`.
 
-You can run `bun run test` to test each of the commands on your machine, and get a report after it is done, along with success/error logs.
+Run `bun run test` for the automated tests.
+
+You can run `bun run test:players` to test each of the commands on your machine, and get a report after it is done, along with success/error logs.
 
 Contributions are welcome, especially those that add support for more programs/platforms. Bug fixes and feature additions are also highly appreciated.
 
