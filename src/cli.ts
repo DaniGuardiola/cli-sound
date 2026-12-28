@@ -1,51 +1,58 @@
 #!/usr/bin/env node
-import path from "node:path";
+import { parseArgs } from "node:util";
 
-import { Player } from "./player.js";
-
-const args = process.argv.slice(2);
+import { Player } from "./player.ts";
 
 const HELP = `
-Usage: cli-sound [options] <filepath>
+Usage: cli-sound [options] <file>
 
 Options:
-  -v, --volume    Set the volume (0-1).
-  -h, --help      Show this help message and exit.
+  -v, --volume <number>  0 is silent, 1 is the original volume (default: 1).
+  -h, --help             Show this help.
 `.trim();
 
-if (args[0] === "-h" || args[0] === "--help") {
+function parse(): { help: boolean; volume: number; file: string } {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h", default: false },
+      volume: { type: "string", short: "v", default: "1" },
+    },
+  });
+  const [file = "", ...rest] = positionals;
+  const volume = Number(values.volume || NaN);
+
+  if (!values.help) {
+    if (!file) throw new Error("No file specified");
+    if (rest.length) throw new Error("Only one file can be played at a time");
+    if (!(volume >= 0))
+      throw new Error("The volume must be a number, 0 or higher");
+  }
+  return { help: values.help, volume, file };
+}
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+let options: ReturnType<typeof parse>;
+try {
+  options = parse();
+} catch (error) {
+  fail(`${messageOf(error)}\n\n${HELP}`);
+}
+
+if (options.help) {
   console.log(HELP);
-  process.exit(0);
-}
-
-let volume = 1;
-let filePath: string;
-
-if (args[0] === "-v" || args[0] === "--volume") {
-  volume = Number(args[1]);
-  filePath = args[2];
 } else {
-  filePath = args[0];
-}
-
-const absoluteFilePath = path.resolve(process.cwd(), filePath);
-
-async function main() {
   try {
-    const player = new Player({ volume });
-
-    try {
-      await player.play(absoluteFilePath);
-    } catch (error) {
-      console.error("There was an error playing the file:");
-      console.error(error);
-      process.exit(1);
-    }
+    await new Player({ volume: options.volume }).play(options.file);
   } catch (error) {
-    console.error("There was an error creating the player:");
-    console.error(error);
-    process.exit(1);
+    fail(messageOf(error));
   }
 }
-
-main();

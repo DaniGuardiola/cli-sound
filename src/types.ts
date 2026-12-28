@@ -1,90 +1,80 @@
+/** The values that replace `%filepath%` and `%volume%` in a command. */
 export type ArgumentValues = {
   filepath: string;
-  volume?: number;
+  volume: number;
 };
 
+/** Functions that change the values of a command before it runs. */
 export type ArgumentValueTransformers = {
-  [K in keyof ArgumentValues]?: (
-    value: NonNullable<ArgumentValues[K]>,
-  ) => NonNullable<ArgumentValues[K]>;
+  [K in keyof ArgumentValues]?: (value: ArgumentValues[K]) => ArgumentValues[K];
 };
 
-export type ArgumentValueTransformersAll = {
-  [K in keyof ArgumentValues]?: (
-    value: ArgumentValues[K],
-  ) => NonNullable<ArgumentValues[K]>;
-};
-
+/** Transformers by audio player name, or `all` for every player. */
 export type ArgumentValueTransformersMap = Record<
   string,
   ArgumentValueTransformers
 >;
 
-export type PreparedCommand = {
-  name: string;
-  arguments: string;
-};
-
 export type SharedOptions = {
   /**
-   * A volume value between 0 and 1, where 1 is the loudest and 0 is the
-   * quietest. Only supported by some players.
-   *
-   * Values higher than 1 are supported by some players.
+   * The volume: 0 is silent and 1 is the original volume. Some players can go
+   * higher, and some ignore it.
    *
    * @default 1
    */
-  volume?: number;
+  volume?: number | undefined;
 
   /**
-   * Additional arguments to pass to the audio player. Keys are the names of the
-   * audio player and values are the arguments.
+   * Extra arguments for each audio player, by name. They go before the other
+   * arguments.
    *
-   * The passed arguments will be prepended to the rest of the arguments.
+   * @example
+   *   { mpv: "--speed=2" }
    */
-  arguments?: Record<string, string>;
+  arguments?: Record<string, string> | undefined;
 
   /**
-   * Transformer functions for the values passed to the arguments of each audio
-   * player.
+   * Functions that change the path or the volume before they are added to the
+   * command, by audio player name, or `all` for every player.
    *
-   * The top-level keys are the names of the audio players. The corresponding
-   * values are objects that map arguments (by name) to transformer functions.
+   * The ones in `all` run first. After that, the built-in ones run before the
+   * ones of the `Player`, and the ones of `play()` run last.
    *
-   * The transformer functions will be called with the value of the argument and
-   * should return the transformed value.
-   *
-   * The `all` special key can be used instead of the name of an audio player to
-   * apply its transformers to all audio players.
+   * @example
+   *   { all: { filepath: (file) => path.resolve("sounds", file) } }
    */
-  argumentValueTransformers?: ArgumentValueTransformersMap;
+  argumentValueTransformers?: ArgumentValueTransformersMap | undefined;
 };
 
 export type PlayerOptions = SharedOptions & {
   /**
-   * A list of commands that will be used to play the audio file.
+   * The commands to use instead of the built-in ones. The first one that is
+   * installed is used.
    *
-   * The first executable found will be used. Commands can be specified using
-   * one of the following formats:
+   * Use `%filepath%` and `%volume%` where the values go. With only the name of a
+   * program, the path is its only argument.
    *
-   * - `command`
-   * - `command <arguments>` where arguments must contain `%filepath%` and
-   *   optionally `%volume%`
+   * @example
+   *   ["my-player --volume %volume% %filepath%", "other-player"]
    */
-  commands?: string[];
+  commands?: string[] | undefined;
 
   /**
-   * A function that will be called with the built-in commands and should return
-   * a list of commands that will be used to play the audio file.
+   * A function that receives the built-in commands and returns the ones to use.
    *
-   * The first executable found will be used. Commands can be specified using
-   * one of the following formats:
-   *
-   * - `command`
-   * - `command <arguments>` where arguments must contain `%filepath%` and
-   *   optionally `%volume%`
+   * @example
+   *   (commands) => ["my-player %filepath%", ...commands]
    */
-  extendCommands?: (defaultCommands: string[]) => string[];
+  extendCommands?: ((defaultCommands: string[]) => string[]) | undefined;
 };
 
-export type PlayOptions = SharedOptions;
+export type PlayOptions = SharedOptions & {
+  /** Stops the sound when it's aborted. `play()` then rejects with an `AbortError`. */
+  signal?: AbortSignal | undefined;
+};
+
+/** What the audio player printed. */
+export type PlayResult = {
+  stdout: string;
+  stderr: string;
+};

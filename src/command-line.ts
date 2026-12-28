@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { ArgumentValues } from "./types.js";
+import type { ArgumentValues } from "./types.ts";
 
 const PLACEHOLDER = /%(filepath|volume)%/g;
 
@@ -42,11 +42,11 @@ function parsePosix(commandLine: string) {
   let quote: string | undefined;
 
   for (let i = 0; i < commandLine.length; i++) {
-    const char = commandLine[i];
+    const char = commandLine.charAt(i);
 
     if (quote === "'") {
       if (char === "'") quote = undefined;
-      else current += char;
+      else current = (current ?? "") + char;
     } else if (char === "\\") {
       const next = commandLine[++i];
       if (next === undefined) throw unsupportedSyntax("\\", commandLine);
@@ -56,7 +56,7 @@ function parsePosix(commandLine: string) {
       throw unsupportedSyntax(char, commandLine);
     } else if (quote) {
       if (char === quote) quote = undefined;
-      else current += char;
+      else current = (current ?? "") + char;
     } else if (char === "'" || char === '"') {
       quote = char;
       current ??= "";
@@ -89,7 +89,7 @@ function parseWindows(commandLine: string) {
   let quoted = false;
 
   for (let i = 0; i < commandLine.length; i++) {
-    const char = commandLine[i];
+    const char = commandLine.charAt(i);
 
     if (char === "\\") {
       // Backslashes are only special right before a double quote.
@@ -110,7 +110,7 @@ function parseWindows(commandLine: string) {
       quoted = !quoted;
       current ??= "";
     } else if (quoted) {
-      current += char;
+      current = (current ?? "") + char;
     } else if (" \t\n".includes(char)) {
       if (current !== undefined) args.push(current);
       current = undefined;
@@ -118,7 +118,7 @@ function parseWindows(commandLine: string) {
       throw unsupportedSyntax(char, commandLine);
     } else {
       // A caret escapes the next character.
-      const literal = char === "^" ? commandLine[++i] ?? "" : char;
+      const literal = char === "^" ? (commandLine[++i] ?? "") : char;
       current = (current ?? "") + literal;
     }
   }
@@ -260,7 +260,7 @@ function replaceInPowerShell(
 export function stringifyCommandLine(
   args: string[],
   platform: NodeJS.Platform = process.platform,
-) {
+): string {
   return args.map(isWindows(platform) ? quoteWindows : quotePosix).join(" ");
 }
 
@@ -277,7 +277,8 @@ function quoteWindows(arg: string) {
   // Quote for the program, which parses its own command line...
   const quoted = `"${arg.replace(
     /(\\*)("|$)/g,
-    (_, backslashes, quote) => backslashes + backslashes + (quote && '\\"'),
+    (_, backslashes: string, quote: string) =>
+      backslashes + backslashes + (quote && '\\"'),
   )}"`;
 
   // ...and then for cmd.exe, where quotes don't protect these characters. Every

@@ -1,18 +1,18 @@
+import { afterAll, describe, test } from "bun:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
   parseCommandLine,
   replacePlaceholders,
   stringifyCommandLine,
-} from "../src/command-line.js";
-import { DEFAULT_COMMANDS } from "../src/commands.js";
-import { Player } from "../src/index.js";
+} from "../src/command-line.ts";
+import { DEFAULT_COMMANDS } from "../src/commands.ts";
+import { Player } from "../src/index.ts";
 
 const FAKE_PLAYER = fileURLToPath(
   new URL("./print-arguments.mjs", import.meta.url),
@@ -21,7 +21,7 @@ const NODE_PLAYER = `node "${FAKE_PLAYER}"`;
 
 const directory = mkdtempSync(path.join(tmpdir(), "cli-sound-"));
 const marker = path.join(directory, "executed");
-after(() => rmSync(directory, { recursive: true }));
+afterAll(() => rmSync(directory, { recursive: true }));
 
 const HOSTILE_PATHS = [
   "with spaces  twice.wav",
@@ -45,13 +45,17 @@ const HOSTILE_PATHS = [
   "ünïcödé 🔔.wav",
 ];
 
+const POWERSHELL = process.env["PWSH"] ?? "powershell.exe";
+const hasPowerShell =
+  spawnSync(POWERSHELL, ["-NoProfile", "-c", "exit 0"]).status === 0;
+
 async function playedArguments(player: Player, filePath: string) {
-  return JSON.parse((await player.play(filePath)).stdout);
+  return JSON.parse((await player.play(filePath)).stdout) as string[];
 }
 
 // Names that start with a symbol get a leading "./", which is the same file.
 function withoutDot([filePath]: string[]) {
-  return filePath.replace(/^\.\//, "");
+  return filePath?.replace(/^\.\//, "");
 }
 
 describe("play", () => {
@@ -121,21 +125,30 @@ describe("play", () => {
 });
 
 describe("createPlayCommand", () => {
-  test(
-    "is safe to run in a shell",
-    { skip: process.platform === "win32" },
-    () => {
-      const player = new Player({ commands: [`${NODE_PLAYER} %filepath%`] });
-      for (const filePath of HOSTILE_PATHS) {
-        const command = player.createPlayCommand(filePath);
-        const output = execFileSync("/bin/sh", ["-c", command], {
-          encoding: "utf8",
-        });
-        assert.equal(withoutDot(JSON.parse(output)), filePath);
-      }
-      assert.equal(existsSync(marker), false);
-    },
-  );
+  test.skipIf(process.platform === "win32")("is safe to run in a shell", () => {
+    const player = new Player({ commands: [`${NODE_PLAYER} %filepath%`] });
+    for (const filePath of HOSTILE_PATHS) {
+      const command = player.createPlayCommand(filePath);
+      const output = execFileSync("/bin/sh", ["-c", command], {
+        encoding: "utf8",
+      });
+      assert.equal(withoutDot(JSON.parse(output) as string[]), filePath);
+    }
+    assert.equal(existsSync(marker), false);
+  });
+
+  test.skipIf(process.platform !== "win32")("is safe to run in cmd.exe", () => {
+    const player = new Player({ commands: [`${NODE_PLAYER} %filepath%`] });
+    for (const filePath of HOSTILE_PATHS.filter(
+      (filePath) => !filePath.includes("\n"),
+    )) {
+      const output = execSync(player.createPlayCommand(filePath), {
+        encoding: "utf8",
+      });
+      assert.equal(withoutDot(JSON.parse(output) as string[]), filePath);
+    }
+    assert.equal(existsSync(marker), false);
+  });
 
   test("quotes for cmd.exe on Windows", () => {
     const quote = (arg: string) => stringifyCommandLine([arg], "win32");
@@ -220,13 +233,14 @@ describe("command templates", () => {
     assert.deepEqual(
       replacePlaceholders(["sh", "-c", 'play "$1"', "sh", "%filepath%"], {
         filepath: "a; b",
+        volume: 1,
       }),
       ["sh", "-c", 'play "$1"', "sh", "a; b"],
     );
     assert.deepEqual(
       replacePlaceholders(
         ["pwsh", "-nop", "-File", "play.ps1", "-Channel", "Left", "%filepath%"],
-        { filepath: "it's" },
+        { filepath: "it's", volume: 1 },
       ),
       ["pwsh", "-nop", "-File", "play.ps1", "-Channel", "Left", "it's"],
     );
@@ -240,7 +254,7 @@ describe("command templates", () => {
     ];
     for (const template of templates) {
       const play = (filepath: string) =>
-        replacePlaceholders(template, { filepath }, "linux").at(-1)!;
+        replacePlaceholders(template, { filepath, volume: 1 }, "linux").at(-1)!;
       assert.ok(play("|id").includes("./|id"));
       assert.ok(play("\\|id").includes("./\\|id"));
       assert.ok(play("HTTP:$(id)").includes("./HTTP:$(id)"));
@@ -260,7 +274,10 @@ describe("command templates", () => {
         assert.throws(() => play(playlist), /Playlists/);
     }
     assert.deepEqual(
-      replacePlaceholders(["mpv", "%filepath%"], { filepath: "a.m3u" }),
+      replacePlaceholders(["mpv", "%filepath%"], {
+        filepath: "a.m3u",
+        volume: 1,
+      }),
       ["mpv", "a.m3u"],
     );
   });
@@ -268,18 +285,16 @@ describe("command templates", () => {
   test("keep Windows paths", () => {
     for (const filepath of ["C:\\a b.wav", "C:/a.wav", "\\\\server\\a.wav"])
       assert.deepEqual(
-        replacePlaceholders(["mpv", "%filepath%"], { filepath }, "win32"),
+        replacePlaceholders(
+          ["mpv", "%filepath%"],
+          { filepath, volume: 1 },
+          "win32",
+        ),
         ["mpv", filepath],
       );
   });
 
-  test("escape paths in PowerShell strings", (t) => {
-    const program = process.env.PWSH ?? "powershell.exe";
-    try {
-      execFileSync(program, ["-NoProfile", "-c", "exit 0"]);
-    } catch {
-      return t.skip("PowerShell is not available");
-    }
+  test.skipIf(!hasPowerShell)("escape paths in PowerShell strings", () => {
     const paths = HOSTILE_PATHS.concat(
       ["'", "\u2018", "\u2019", "\u201a", "\u201b"].map(
         (quote) => `a${quote}); New-Item '${marker}'; (${quote}b`,
@@ -291,8 +306,9 @@ describe("command templates", () => {
     for (const filepath of paths) {
       const [, ...finalArgs] = replacePlaceholders(["pwsh", ...args], {
         filepath,
+        volume: 1,
       });
-      const output = execFileSync(program, finalArgs, { encoding: "utf8" });
+      const output = execFileSync(POWERSHELL, finalArgs, { encoding: "utf8" });
       const received = Buffer.from(output, "base64").toString("utf8");
       assert.equal(withoutDot([received]), filepath);
     }

@@ -2,190 +2,169 @@
   <img alt="The cli-sound logo" src="https://github.com/DaniGuardiola/cli-sound/raw/main/logo.png">
 </p>
 
-A simple utility to play sounds from Node.js programs, useful for (but not limited to) CLI apps.
+Play sounds from Node.js and the terminal.
 
-It can also be used directly as a terminal command:
+```ts
+import { Player } from "cli-sound";
+
+const player = new Player();
+await player.play("done.wav");
+```
+
+There is nothing to compile or download: it uses an audio player that is already on the computer, such as `afplay` on macOS, `ffplay`, `mpv` or PowerShell. They run in the background, without a window.
+
+## Install
 
 ```sh
-npm i -g cli-sound
-cli-sound path/to/sound.mp3
-
-# or
-npx cli-sound path/to/sound.mp3
-```
-
-It works by executing a locally installed audio program without a graphical interface.
-
-This package is inspired by [play-sound](https://github.com/shime/play-sound), but it goes to greater lengths to ensure good cross-operative-system support, provide volume control, customization, TypeScript types, ESM and CommonJS compatibility, and better reliability overall.
-
-## <a name='Install'></a>Install
-
-```
 npm install cli-sound
 ```
 
-## <a name='Example'></a>Example
+It needs Node.js 22.12 or later.
 
-```ts
-import { Player } from "cli-sound";
+You can also use it as a command, without installing it:
 
-const player = new Player();
-
-await player.play("path/to/sound.mp3");
+```sh
+npx cli-sound done.wav
+npx cli-sound --volume 0.5 done.wav
 ```
 
-## <a name='Contents'></a>Contents
-
-<!-- vscode-markdown-toc -->
-
-- [Install](#install)
-- [Example](#example)
-- [Contents](#contents)
-- [How it works](#how-it-works)
-- [Usage](#usage)
-  - [Creating the player](#creating-the-player)
-  - [Playing a sound](#playing-a-sound)
-- [Error handling](#error-handling)
-- [Inspecting the command](#inspecting-the-command)
-- [Contributing](#contributing)
-- [Author](#author)
-
-<!-- vscode-markdown-toc-config
-	numbering=false
-	autoSave=true
-	/vscode-markdown-toc-config -->
-<!-- /vscode-markdown-toc -->
-
-## <a name='Howitworks'></a>How it works
-
-This package will go through a list of programs, find the first one available, and attempt to use it to play the sound. The program is started directly, not through a shell, so file names can't run commands.
-
-The default list of programs is as follows:
-
-- `ffplay` - Linux, Windows, macOS
-- `mpv` - Linux, Windows, macOS
-- `mpg123` - Linux, Windows, macOS
-- `mpg321` - Linux, macOS
-- `mplayer` - Linux, Windows, macOS
-- `afplay` - macOS - _untested, volume control not supported_
-- `play` - Linux, macOS (SoX package) - _untested_
-- `omxplayer` - Linux (specifically Raspberry Pi OS) - _untested, volume control not supported_
-- `aplay` - Linux (ALSA sound system) - _untested, volume control not supported_
-- `cmdmp3` - Windows - _untested, volume control not supported_
-- `cvlc` - Linux, Windows, macOS - _untested_
-- `powershell` - Windows - _untested, volume control not supported_
-
-## <a name='Usage'></a>Usage
-
-### <a name='Creatingtheplayer'></a>Creating the player
+## Usage
 
 ```ts
-import { Player } from "cli-sound";
-
-const player = new Player();
+const player = new Player({ volume: 0.5 });
+await player.play("done.wav");
+await player.play("https://example.com/done.mp3", { volume: 0.8 });
 ```
 
-When the player is created, the first available program is found and stored.
+`new Player()` finds the first [audio player](#audio-players) that is installed, so create it once and reuse it. It accepts these options:
 
-The `Player` constructor accepts an optional `options` object as an argument with the following properties:
+| Option                      |                                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `volume`                    | 0 is silent and 1, the default, is the original volume. Some players can go higher, and some ignore it. |
+| `commands`                  | The [commands](#your-own-commands) to use instead of the built-in ones.                                 |
+| `extendCommands`            | A function that receives the built-in commands and returns the ones to use.                             |
+| `arguments`                 | [Extra arguments](#extra-arguments) for each audio player.                                              |
+| `argumentValueTransformers` | Functions that [change the path or the volume](#change-the-path-or-the-volume) for each audio player.   |
 
-**`commands`** - `string[]`
+`play()` returns a promise that resolves when the sound ends, with what the audio player printed (`stdout` and `stderr`). It accepts `volume`, `arguments`, `argumentValueTransformers` and `signal`.
 
-A list of commands that will be used to play the audio file.
-
-The first executable found will be used. Commands can be specified using
-one of the following formats:
-
-- `command`
-- `command <arguments>` where arguments must contain `%filepath%` and
-  optionally `%volume%`
-
-Arguments can be quoted, but other shell syntax (pipes, redirections, variables...) is not supported. Don't add quotes around `%filepath%` to handle spaces: they are not needed, except in PowerShell code, where it must be written as `'%filepath%'`. If your command includes shell or PowerShell code, or a program that interprets its arguments as code, like `ssh`, making sure that it handles the path safely is up to you.
-
-**`extendCommands`** - `(defaultCommands: string[]) => string[]`
-
-A function that will be called with the built-in commands and should return
-a list of commands that will be used to play the audio file.
-
-The first executable found will be used. Commands can be specified using
-one of the following formats:
-
-- `command`
-- `command <arguments>` where arguments must contain `%filepath%` and
-  optionally `%volume%`
-
-**`volume`** - `number` (default: `1`)
-
-A volume value between 0 and 1, where 1 is the loudest and 0 is the
-quietest. Only supported by some players.
-
-Values higher than 1 are supported by some players.
-
-**`arguments`** - `Record<string, string>`
-
-Additional arguments to pass to the audio player. Keys are the names of the
-audio player and values are the arguments.
-
-The passed arguments will be prepended to the rest of the arguments.
-
-**`argumentValueTransformers`** - `ArgumentValueTransformersMap`
-
-Transformer functions for the values passed to the arguments of each audio
-player.
-
-The top-level keys are the names of the audio players. The corresponding
-values are objects that map arguments (by name) to transformer functions.
-
-The transformer functions will be called with the value of the argument and
-should return the transformed value.
-
-The `all` special key can be used instead of the name of an audio player to
-apply its transformers to all audio players.
-
-### <a name='Playingasound'></a>Playing a sound
+### Stop a sound
 
 ```ts
-await player.play("path/to/sound.mp3");
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 1000);
+
+await player.play("music.mp3", { signal: controller.signal });
 ```
 
-The `play` method accepts the path to the sound file as a string and returns a promise that resolves when the sound is finished playing. The resolved value is an object containing the `stdout` and `stderr` from the command's output.
+When it's stopped, `play()` rejects with an `AbortError`.
 
-The `play` method also accepts an optional `options` object as the second argument. It accepts the `volume`, `arguments` and `argumentValueTransformers` properties described above.
+### If it can't play
 
-## <a name='Errorhandling'></a>Error handling
-
-There are two points at which an error can occur:
-
-- Creating the player (`new Player()`): happens if none of the programs are available.
-- Playing a sound (`player.play()`): happens if the program command fails for some reason, including but not limited to the file not existing or being in the wrong format.
-
-If succeeding in playing the sound is not critical, you can wrap the code in a try/catch block to prevent the failure from crashing your app.
-
-> [!WARNING]
-> Note that, since the package doesn't have a lot of control over the spawned programs, they may fail silently or behave in unexpected ways.
-
-## <a name='Inspectingthecommand'></a>Inspecting the command
-
-If you want to obtain the command that will be used to play the sound, you can use the `createPlayCommand` method:
+`new Player()` throws if no audio player is installed, and `play()` rejects if the audio player fails, for example because the file doesn't exist. For a sound that is only a nice extra, ignore both:
 
 ```ts
-console.log(player.createPlayCommand("path/to/sound.mp3"));
+async function ding() {
+  try {
+    await new Player().play("ding.wav");
+  } catch {
+    // no sound, no problem
+  }
+}
 ```
 
-It takes the same arguments as the `play` method, but it doesn't execute the command: it just returns it synchronously instead. The command is quoted for the default shell of the current platform (`sh`, or `cmd.exe` on Windows). Don't run it in PowerShell, which follows different rules.
+## Audio players
 
-This can be useful for debugging or logging purposes, or if you want to use the command differently.
+The first one of this list that is installed is used:
 
-## <a name='Contributing'></a>Contributing
+| Name             | Usually on          | Volume | Tested | Notes                                                 |
+| ---------------- | ------------------- | ------ | ------ | ----------------------------------------------------- |
+| `ffplay`         | any, with FFmpeg    | ✓      | ✓      |                                                       |
+| `mpv`            | any                 | ✓      | ✓      |                                                       |
+| `mpg123`         | any                 | ✓      | ✓      | MP3 only                                              |
+| `mpg321`         | Linux, macOS        | ✓      | ✓      | MP3 only                                              |
+| `mplayer`        | any                 | ✓      | ✓      |                                                       |
+| `afplay`         | macOS, always       | ✓      | ✓      |                                                       |
+| `play`           | Linux, macOS (SoX)  | ✓      |        | No playlists, because SoX runs commands found in them |
+| `omxplayer`      | old Raspberry Pi OS |        |        |                                                       |
+| `aplay`          | Linux, with ALSA    |        |        | WAV only                                              |
+| `cmdmp3`         | Windows             |        |        | MP3 only                                              |
+| `cvlc`           | Linux, with VLC     | ✓      |        |                                                       |
+| `powershell.exe` | Windows, always     |        |        | WAV only                                              |
 
-Install [bun](https://bun.sh/) and install dependencies with `bun i`.
+**Use WAV files** if you don't know what your users have installed. The players that come with macOS and Windows can both play them.
 
-Run `bun run test` for the automated tests.
+### Your own commands
 
-You can run `bun run test:players` to test each of the commands on your machine, and get a report after it is done, along with success/error logs.
+```ts
+const player = new Player({
+  extendCommands: (commands) => [
+    "my-player --gain %volume% %filepath%",
+    ...commands,
+  ],
+});
+```
 
-Contributions are welcome, especially those that add support for more programs/platforms. Bug fixes and feature additions are also highly appreciated.
+`%filepath%` and `%volume%` are replaced with their values. With only the name of a program, the path is its only argument.
 
-## <a name='Author'></a>Author
+Commands don't run in a shell. You can quote arguments, but pipes, redirections, variables and so on throw an error. Don't add quotes around `%filepath%` for paths with spaces, because they already work. If you do need a shell, pass the path as an argument:
 
-`cli-sound` was built by [Dani Guardiola](https://dio.la/)
+```ts
+const player = new Player({
+  commands: [`sh -c 'my-player "$1" | tee log.txt' sh %filepath%`],
+});
+```
+
+In PowerShell code, write the path as `'%filepath%'`, with single quotes. If your command runs any other kind of code, such as a script for `ssh`, handling the path safely there is up to you.
+
+### Extra arguments
+
+```ts
+await player.play("done.wav", { arguments: { mpv: "--speed=2" } });
+```
+
+They are only added when that audio player is the one in use, before the other arguments.
+
+### Change the path or the volume
+
+```ts
+import path from "node:path";
+
+const player = new Player({
+  argumentValueTransformers: {
+    all: { filepath: (filepath) => path.join("sounds", filepath) },
+    mpv: { volume: (volume) => volume * 0.8 },
+  },
+});
+```
+
+The ones in `all` run first, for every audio player. By the time the ones of a specific audio player run, `volume` already has the scale of that audio player: `mpv` goes from 0 to 100, for example.
+
+### See the command
+
+```ts
+console.log(player.createPlayCommand("done.wav"));
+// afplay -v 1 done.wav
+```
+
+It takes the same options as `play()`, and doesn't run anything. The result is quoted for `sh`, or for `cmd.exe` on Windows. Don't run it in PowerShell, which follows different rules.
+
+## Is it safe with any file name?
+
+With the built-in commands, yes. Audio players start directly, not through a shell, so a file name can't run commands or add options. Versions before 1.1.4 did have that problem, so update if you use one of them.
+
+What is inside of the file is up to the audio player. Some of them follow playlists, for example, so be careful with files that you don't trust.
+
+## Contributing
+
+With [Bun](https://bun.sh) 1.5 or later:
+
+```sh
+bun install
+bun test
+bun run test:players # plays a sound with each audio player that you have
+```
+
+Adding or testing more audio players is especially welcome.
+
+This package was inspired by [play-sound](https://github.com/shime/play-sound).
