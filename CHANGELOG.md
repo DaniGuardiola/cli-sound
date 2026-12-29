@@ -1,5 +1,36 @@
 # cli-sound
 
+## 2.0.0
+
+### Major Changes
+
+- The package is now ESM only, and needs Node.js 22.12 or later. `require("cli-sound")` still works there. TypeScript projects that compile to CommonJS need `"module": "nodenext"`. On older versions of Node.js, stay on 1.x.
+- The volume is now the same in every audio player that supports it: 0.5 is half as loud as 1. If you set one, you will hear a difference with some of them. `afplay`, which comes with macOS, and `mpg123` ignored it and played at full volume. `mpv` was too quiet: 0.5 sounded like 0.125. `mplayer` could change the volume of the whole system.
+  
+  If you added a volume yourself with `arguments`, use `volume` instead. If you have your own command or `volume` transformer for `mpg123` or `mpv`, check it: `mpg123` now gets a number from 0 to 32768 (for `-f`), and `mpv` gets 79 for 0.5.
+- Choose an audio player that can play the file. Before, the first one that was installed got every file, so with `mpg123` installed, WAV files were silent. If none of them can play a file or URL, `play()` and `createPlayCommand()` throw an error that says so. With your own `commands`, the first one that is installed still gets every file.
+- With the built-in commands, `play()` now rejects when the file does not exist. `ffplay` and `mplayer` do not report it, so it looked like the sound had played. `data:` URLs are read as file names, so they do not work anymore.
+- Fix `argumentValueTransformers`. The ones passed to `new Player()` ran three times, and the ones passed to `play()` and `createPlayCommand()` were ignored. Now each one runs once: first the ones in `all`, then the ones of the audio player. In both groups, the order is built-in, `new Player()`, `play()`. If you changed yours to make up for this, change them back. `volume` transformers always receive a number, also when no volume was set.
+- A `volume` that is not a finite number, such as `NaN`, throws an error. So do transformers that return an empty path or a negative volume.
+- All the `commands` are checked when the player is created. Shell syntax in any of them throws, also in the ones that are not installed. `createPlayCommand()` returns the full path of the program.
+- Audio players are only searched in the `PATH`, and no longer in the current folder on Windows, or with an empty entry in the `PATH`. To use a program that is not in the `PATH`, write its path in `commands`, for example `./my-player.exe %filepath%`.
+- In the `cli-sound` command, wrong arguments are explained instead of failing with a stack trace. More than one file, an unknown option, a negative volume or one that is not a number are now errors. For a file name that starts with `-`, write `./` before it.
+
+### Minor Changes
+
+- In the `cli-sound` command, options can go before or after the file, and URLs work. They were read as local paths before.
+- `play()` and `createPlayCommand()` accept `file://` URLs with every audio player, for example from `import.meta.resolve("./done.wav")`.
+- Add the `signal` option to `play()`, to stop a sound with an `AbortController`.
+- Export the types `PlayResult`, `ArgumentValueTransformers` and `ArgumentValueTransformersMap`.
+
+### Patch Changes
+
+- Fix file names with a colon, such as `12:30.wav`, which FFmpeg reads as URLs.
+- Fix long sounds stopping in the middle with audio players that print their progress, once they had printed 1 MB.
+- Find audio players without starting a shell for each one. On Windows, `.bat` and `.cmd` files are skipped instead of failing. The package has no dependencies now.
+- Do not open a console window on Windows when the app does not have one.
+- Fix `commands` where the path of the program has spaces. It now works in quotes, like the other arguments.
+
 ## 1.1.5
 
 ### Patch Changes
